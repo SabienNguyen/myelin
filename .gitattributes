@@ -1,0 +1,4 @@
+# LF in every checkout, Windows included. The release workflow builds the Windows installer on
+# windows-latest, where core.autocrlf=true rewrote text to CRLF, and scripts/copy-server-assets.mjs
+# ships the prompt .md files byte-for-byte; prompt.ts's section fences match on `-->\n`.
+* text=auto eol=lf
