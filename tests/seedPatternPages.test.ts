@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Engram } from '../src/server/mcp.js';
 import { seedPatternPages } from '../src/server/seedPatternPages.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 let lw: Engram;
 let vault: string;
@@ -16,7 +16,7 @@ beforeAll(async () => {
   mkdirSync(join(vault, 'pages'), { recursive: true });
   cfg = {
     vault, student: 'testkid',
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as HarnessConfig;
   lw = await Engram.connect(cfg);
 }, 30_000);
@@ -56,7 +56,7 @@ describe('seedPatternPages', () => {
     mkdirSync(join(vault2, 'pages'), { recursive: true });
     const cfgNoGap = {
       vault: vault2, student: 'testkid',
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as HarnessConfig;
     const lw2 = await Engram.connect(cfgNoGap);
     try {

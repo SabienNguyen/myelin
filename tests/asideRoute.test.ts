@@ -9,7 +9,7 @@ import { buildAsideRoute } from '../src/server/asideRoute.js';
 import { loadThread, saveThread } from '../src/server/sessionStore.js';
 import { readQueue } from '../src/server/queueStore.js';
 import { streamModel, turnsModel } from './mockModel.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 let lw: Engram; let vault: string;
 
@@ -21,7 +21,7 @@ beforeAll(async () => {
     + `Addition, subtraction, multiplication and division over the integers. ${'Detail. '.repeat(80)}`);
   lw = await Engram.connect({
     vault, student: 'kid',
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as any);
 }, 30_000);
 afterAll(async () => { await lw.close(); });

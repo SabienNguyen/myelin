@@ -11,7 +11,7 @@ import {
 import { readQueue, type QueueEntry } from '../src/server/queueStore.js';
 import { zeroUsage, type ChatModel, type ChatRequest } from '../src/server/llm/index.js';
 import { compileOne } from '../src/server/ingest.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 const LONG_TEXT = 'x'.repeat(MIN_LESSON_CHARS);
 
@@ -299,7 +299,7 @@ describe('compileOne — lesson branch write_page rules (real Engram)', () => {
     cfg = {
       vault, student: 'kid', autoCompile: false,
       models: { compile: { model: 'claude-lesson-rules-test' } },
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as unknown as HarnessConfig;
     lw = await Engram.connect(cfg);
   }, 30_000);

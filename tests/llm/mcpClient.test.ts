@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnMcpServer, type McpConnection } from '../../src/server/llm/mcpClient.js';
 import { isTransportError } from '../../src/server/mcp.js';
-import { LW_REPO } from '../lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from '../lwRepo.js';
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-mcp-server.cjs');
 
@@ -92,8 +92,7 @@ describe.skipIf(!existsSync(LW_REPO))('spawnMcpServer against real engram', () =
     writeFileSync(join(vault, 'pages', 'derivatives.md'),
       '---\ntitle: Derivatives\ndifficulty: 1\nstatus: solid\n---\nrates of change');
     mcp = await spawnMcpServer({
-      command: 'npx',
-      args: ['tsx', join(LW_REPO, 'src/server.ts')],
+      ...ENGRAM_SERVER,
       env: {
         ...process.env as Record<string, string>,
         ENGRAM_VAULT: vault,

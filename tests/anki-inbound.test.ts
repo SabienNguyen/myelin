@@ -10,7 +10,7 @@ import { AnkiClient } from '../src/server/anki/client.js';
 import { syncInbound, recentLapses } from '../src/server/anki/inbound.js';
 import { Engram } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 
 // Scripted AnkiConnect fixture: `reviews` is mutated between phases of the test to simulate
@@ -54,7 +54,7 @@ async function makeVaultEngram(student: string, slugs: string[]) {
   }
   const cfg = {
     vault, student,
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as HarnessConfig;
   const lw = await Engram.connect(cfg);
   return { vault, cfg, lw };

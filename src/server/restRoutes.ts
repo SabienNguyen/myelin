@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { atomicWrite } from './atomicWrite.js';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { Hono } from 'hono';
 import type { AnkiClient } from './anki/client.js';
 import { backlogDays } from './anki/inbound.js';
@@ -489,13 +489,15 @@ export function buildRestRoutes(
     if (!rel.startsWith('raw/')) return c.json({ error: 'only raw/ source paths are served' }, 400);
     const rawRoot = resolve(cfg.vault, 'raw');
     const target = resolve(cfg.vault, rel);
-    if (target !== rawRoot && !target.startsWith(rawRoot + '/')) {
+    // `sep`, not '/': resolve() returns backslash paths on Windows, where a '/' prefix check
+    // rejected every real source as escaping the vault and the reader opened nothing.
+    if (target !== rawRoot && !target.startsWith(rawRoot + sep)) {
       return c.json({ error: 'path escapes the vault' }, 400);
     }
     try {
       // realpath after the prefix check: a symlink inside raw/ pointing outside must not win.
       const real = realpathSync(target);
-      if (real !== rawRoot && !real.startsWith(realpathSync(rawRoot) + '/')) {
+      if (real !== rawRoot && !real.startsWith(realpathSync(rawRoot) + sep)) {
         return c.json({ error: 'path escapes the vault' }, 400);
       }
       return c.json({ markdown: readFileSync(real, 'utf8') });

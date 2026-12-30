@@ -116,9 +116,13 @@ export function resolveEngram(from = dirname(fileURLToPath(import.meta.url))): {
   return runnerFor(resolve(from, '../../node_modules/engram/dist/server.js'));
 }
 
+// A source entry runs through tsx's CLI under this same node, not `npx tsx`: on Windows `npx` is
+// npx.cmd, which spawn() with shell:false (llm/mcpClient.ts) cannot start, so a dev checkout's
+// Engram died with ENOENT. tsx is resolved only here, never at import — the packaged app has no
+// devDependencies and only ever takes the dist/.js branch.
 function runnerFor(entry: string): { command: string; args: string[] } {
   return entry.endsWith('.ts')
-    ? { command: 'npx', args: ['tsx', entry] }
+    ? { command: process.execPath, args: [createRequire(import.meta.url).resolve('tsx/cli'), entry] }
     : { command: process.execPath, args: [entry] };
 }
 

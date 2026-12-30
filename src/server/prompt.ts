@@ -18,8 +18,11 @@ const PROMPT_FILES: Record<PromptVariant, string> = {
   chat: 'chat-system-prompt.md',
 };
 const cached: Partial<Record<PromptVariant, string>> = {};
+// CRLF is folded to LF on read because SECTION matches `-->\n`: a CRLF copy of the prompt (a
+// Windows checkout with core.autocrlf, which is how the Windows installer is built) matched no
+// section at all, so every turn silently got the whole rulebook with its `<!-- when: -->` fences.
 function promptSource(variant: PromptVariant): string {
-  return (cached[variant] ??= readFileSync(join(here, PROMPT_FILES[variant]), 'utf8'));
+  return (cached[variant] ??= readFileSync(join(here, PROMPT_FILES[variant]), 'utf8').replace(/\r\n/g, '\n'));
 }
 
 /** What is true of THIS turn, for deciding which rules the tutor needs to be told.
