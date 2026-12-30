@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { DECAY, LEVELS } from '../src/shared/engram.js';
 import { Engram, searchHits } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 
 describe('the mirrored mastery contract matches the real engram', () => {
@@ -64,7 +64,7 @@ describe('the real engram exposes every tool myelin calls by name (T13)', () => 
       '---\ntitle: Derivatives\ndifficulty: 1\nstatus: solid\n---\nrates of change');
     const cfg = {
       vault, student: 'testkid',
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as HarnessConfig;
     lw = await Engram.connect(cfg);
   }, 30_000);

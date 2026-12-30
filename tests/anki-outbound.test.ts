@@ -8,7 +8,7 @@ import { AnkiClient } from '../src/server/anki/client.js';
 import { syncOutbound } from '../src/server/anki/outbound.js';
 import { Engram } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 
 const received: any[] = [];
@@ -66,7 +66,7 @@ async function makeVaultEngram(student: string, slug: string, title: string) {
     `---\ntitle: ${title}\ndifficulty: 1\nstatus: solid\n---\nsome content about ${title}`);
   const cfg = {
     vault, student,
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as HarnessConfig;
   const lw = await Engram.connect(cfg);
   return { vault, cfg, lw };

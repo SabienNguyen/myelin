@@ -9,7 +9,7 @@ import { sawToolResult, streamModel, textModel, turnsModel } from './mockModel.j
 import type { Converter } from '../src/server/convert.js';
 import type { HarnessConfig } from '../src/server/config.js';
 import { readLinkDirectories } from '../src/server/linkList.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 
 const FIXTURE_MD = [
@@ -258,7 +258,7 @@ describe('compileNext', () => {
     mkdirSync(join(vault, 'pages'), { recursive: true });
     cfg = {
       vault, student: 'kid',
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as unknown as HarnessConfig;
     lw = await Engram.connect(cfg);
   }, 30_000);

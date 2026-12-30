@@ -84,7 +84,10 @@ describe('finding the Engram MCP server', () => {
 
   it('uses tsx for a source entry, which only a dev checkout has', () => {
     process.env.ENGRAM_ENTRY = '/home/dev/engram/src/server.ts';
-    expect(resolveEngram()).toEqual({ command: 'npx', args: ['tsx', '/home/dev/engram/src/server.ts'] });
+    expect(resolveEngram()).toEqual({
+      command: process.execPath,
+      args: [expect.stringMatching(/tsx[\\/]dist[\\/]cli\.mjs$/), '/home/dev/engram/src/server.ts'],
+    });
   });
 });
 

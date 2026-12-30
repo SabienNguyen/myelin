@@ -10,7 +10,7 @@ import {
 } from '../src/server/ingest.js';
 import type { Converter, IncrementalConverter } from '../src/server/convert.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 
 describe('canCompileNow', () => {
@@ -64,7 +64,7 @@ describe('ensureCompileDrain — autoCompile end to end', () => {
       vault, student: 'kid', autoCompile: true,
       // Non-ollama id so canCompileNow never gates this test on activeConversions timing.
       models: { compile: { model: 'claude-drain-test' } },
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as unknown as HarnessConfig;
     lw = await Engram.connect(cfg);
   }, 30_000);
@@ -218,7 +218,7 @@ describe('ensureCompileDrain — the drain hands the book\'s order to a path', (
     cfg = {
       vault, student: 'kid', autoCompile: true,
       models: { compile: { model: 'claude-drain-test' } },
-      engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+      engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
     } as unknown as HarnessConfig;
     lw = await Engram.connect(cfg);
   }, 30_000);

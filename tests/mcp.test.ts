@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Engram, isTransportError, EngramToolError, searchHits, searchNote } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 
 let lw: Engram;
 let vault: string;
@@ -16,7 +16,7 @@ beforeAll(async () => {
     '---\ntitle: Derivatives\ndifficulty: 1\nstatus: solid\n---\nrates of change');
   const cfg = {
     vault, student: 'testkid',
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as HarnessConfig;
   lw = await Engram.connect(cfg);
 }, 30_000);

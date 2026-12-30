@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,3 +16,10 @@ const sibling = join(HARNESS_ROOT, '..', 'engram');
 export const LW_REPO = existsSync(sibling)
   ? sibling
   : `${process.env.HOME}/Dev/personal/engram`;
+
+// How the integration tests start that checkout's MCP server: tsx's CLI under this node, not
+// `npx tsx` — on Windows `npx` is npx.cmd, which spawn() with shell:false cannot start (ENOENT).
+export const ENGRAM_SERVER = {
+  command: process.execPath,
+  args: [createRequire(import.meta.url).resolve('tsx/cli'), join(LW_REPO, 'src/server.ts')],
+};

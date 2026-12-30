@@ -10,7 +10,7 @@ import {
 } from '../src/server/session.js';
 import { attachThread, createNotebook } from '../src/server/notebookStore.js';
 import { streamModel, turnsModel } from './mockModel.js';
-import { LW_REPO } from './lwRepo.js';
+import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 import { readQueue } from '../src/server/queueStore.js';
 
 let lw: Engram; let vault: string;
@@ -43,7 +43,7 @@ beforeAll(async () => {
     + `Plants convert light into chemical energy. ${'Confident unsourced prose. '.repeat(40)}`);
   lw = await Engram.connect({
     vault, student: 'kid',
-    engram: { command: 'npx', args: ['tsx', join(LW_REPO, 'src/server.ts')], embeddings: 'fake' },
+    engram: { ...ENGRAM_SERVER, embeddings: 'fake' },
   } as any);
 }, 30_000);
 afterAll(async () => { await lw.close(); });
