@@ -7,7 +7,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
-import { setPendingAsk } from '../../src/client/lib/pendingAsk.js';
 import { Thread } from '../../src/client/components/Thread.js';
 import { Runtime } from '../../src/client/runtime.js';
 import type { UIMessage } from '../../src/shared/uiMessages.js';
@@ -57,7 +56,7 @@ const FAILED = 'failed:';
 interface ChatBody { mode?: string; command?: string; messages: UIMessage[] }
 
 /** Serves the thread load, an empty session plan, and each /api/chat POST from `replies` in order,
- *  recording every chat body. `routes` answers other GETs first (a notebook, a failing plan). */
+ *  recording every chat body. `routes` answers other GETs first (a failing plan). */
 function stubServer(
   initial: UIMessage[], replies: string[] = [], plan: unknown[] = [],
   routes: Record<string, () => unknown> = {},
@@ -65,7 +64,7 @@ function stubServer(
   const chats: ChatBody[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (routes[url]) return routes[url]() as Response;
-    if (url === '/api/thread/test') return { ok: true, json: async () => initial } as Response;
+    if (url === '/api/thread/default') return { ok: true, json: async () => initial } as Response;
     if (url === '/api/session-plan') return { ok: true, json: async () => ({ plan }) } as Response;
     if (url === '/api/chat') {
       chats.push(JSON.parse(String(init?.body)));
@@ -80,17 +79,17 @@ function stubServer(
   return chats;
 }
 
-function Harness({ threadId }: { threadId?: string }) {
+function Harness() {
   const [mode, setMode] = useState('');
   return (
-    <Runtime mode={mode} threadId="test" onSetMode={setMode}>
-      <Thread mode={mode} onModeChange={setMode} threadId={threadId} />
+    <Runtime mode={mode} onSetMode={setMode}>
+      <Thread mode={mode} onModeChange={setMode} />
     </Runtime>
   );
 }
 
-async function renderThread(threadId?: string) {
-  await act(async () => { render(<Harness threadId={threadId} />); });
+async function renderThread() {
+  await act(async () => { render(<Harness />); });
   // The composer's editor autofocuses once, asynchronously; let it settle before interacting.
   await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
 }
@@ -239,29 +238,6 @@ describe('"quiz me on this" on a selected passage', () => {
   });
 });
 
-describe('a first message handed over from another screen', () => {
-  it('is sent exactly once, with its command, even under StrictMode', async () => {
-    setPendingAsk('test', { text: 'Quiz me across Calculus I. One question per page.', command: 'quiz' });
-    const chats = stubServer([], [LONG_ANSWER]);
-    function Strict() {
-      const [mode, setMode] = useState('');
-      return (
-        <StrictMode>
-          <Runtime mode={mode} threadId="test" onSetMode={setMode}>
-            <Thread mode={mode} onModeChange={setMode} threadId="test" />
-          </Runtime>
-        </StrictMode>
-      );
-    }
-    await act(async () => { render(<Strict />); });
-    await screen.findByText(/A monad is a way to chain computations/);
-    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
-    expect(chats).toHaveLength(1);
-    expect(chats[0].command).toBe('quiz');
-    expect(lastUserText(chats[0])).toBe('Quiz me across Calculus I. One question per page.');
-  });
-});
-
 describe('"try again" after a failed grading turn', () => {
   it('resubmits the answer instead of asking the question again', async () => {
     const staged: UIMessage[] = [
@@ -286,46 +262,6 @@ describe('"try again" after a failed grading turn', () => {
 });
 
 const json = (body: unknown, status = 200) => () => ({ ok: status < 400, status, json: async () => body });
-
-describe('a conversation filed under a notebook', () => {
-  const detail = {
-    notebook: { id: 'calc', title: 'Calculus I', sources: 1, topics: 2, due: 1, lastActive: '2026-09-22T00:00:00.000Z', mastery: {} },
-    threads: [], sources: [], library: [],
-    topics: [
-      { slug: 'derivative', title: 'Derivative', level: 'practicing', due: true },
-      { slug: 'limits', title: 'Limits', level: 'unseen', due: false },
-    ],
-  };
-  const plan = [
-    { kind: 'review', slug: 'derivative', title: 'Derivative', why: 'due' },
-    { kind: 'review', slug: 'entropy', title: 'Entropy', why: 'due in Thermodynamics' },
-  ];
-
-  it('opens on the notebook, starts from its topics, and studies only its pages', async () => {
-    const chats = stubServer([], [LONG_ANSWER, LONG_ANSWER], plan, {
-      '/api/thread/test/notebook': json({ id: 'calc', title: 'Calculus I' }),
-      '/api/notebooks/calc': json(detail),
-    });
-    await renderThread('test');
-    await waitFor(() => expect(document.querySelector('.nb-intro')).not.toBeNull());
-    expect(screen.queryByText('Entropy')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Review Derivative with me/ }));
-    await waitFor(() => expect(chats).toHaveLength(1));
-    expect(lastUserText(chats[0])).toBe('Review Derivative with me');
-  });
-
-  it('its session plan names no other notebook\'s page', async () => {
-    const chats = stubServer([], [LONG_ANSWER], plan, {
-      '/api/thread/test/notebook': json({ id: 'calc', title: 'Calculus I' }),
-      '/api/notebooks/calc': json(detail),
-    });
-    await renderThread('test');
-    fireEvent.click(await screen.findByRole('button', { name: /Study Calculus I \(1 item\)/ }));
-    await waitFor(() => expect(chats).toHaveLength(1));
-    expect(lastUserText(chats[0])).toMatch(/"derivative"/);
-    expect(lastUserText(chats[0])).not.toMatch(/entropy/i);
-  });
-});
 
 describe('a session plan that fails to load', () => {
   it('says so instead of showing the newcomer\'s example asks', async () => {

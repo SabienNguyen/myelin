@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  saveThread, loadThread, listThreads, deleteThread, addPartToMessage,
+  saveThread, loadThread, deleteThread, addPartToMessage,
 } from '../src/server/sessionStore.js';
 
 const makeVault = () => {
@@ -171,79 +171,6 @@ describe('saveThread — id-less messages are never merged onto each other', () 
 
     const out = loadThread(vault, 't') as any[];
     expect(out.map((m) => m.v)).toEqual(['id-less opener', 'final text']);
-  });
-});
-
-describe('listThreads', () => {
-  it('returns [] when no sessions dir exists yet', () => {
-    const vault = makeVault();
-    expect(listThreads(vault)).toEqual([]);
-  });
-
-  it('titles from the first user message text, newest first, skipping a corrupt file', () => {
-    const vault = makeVault();
-    saveThread(vault, 'older', [{ role: 'user', parts: [{ type: 'text', text: 'What is a derivative?' }] }]);
-    const olderPath = join(vault, '.harness', 'sessions', 'older.json');
-    const past = new Date(Date.now() - 60_000);
-    utimesSync(olderPath, past, past);
-
-    saveThread(vault, 'newer', [
-      { role: 'assistant', parts: [{ type: 'text', text: 'ignored, not a user message' }] },
-      { role: 'user', parts: [{ type: 'text', text: 'Help me with fractions' }] },
-    ]);
-    writeFileSync(join(vault, '.harness', 'sessions', 'corrupt.json'), '{not json');
-
-    const threads = listThreads(vault);
-    expect(threads.map((t) => t.id)).toEqual(['newer', 'older']);
-    expect(threads[0].title).toBe('Help me with fractions');
-    expect(threads[0].messages).toBe(2);
-    expect(threads[1].title).toBe('What is a derivative?');
-    expect(threads.some((t) => t.id === 'corrupt')).toBe(false);
-    expect(new Date(threads[0].updatedAt).getTime()).toBeGreaterThan(new Date(threads[1].updatedAt).getTime());
-  });
-
-  it('falls back to the thread id when there is no user text', () => {
-    const vault = makeVault();
-    saveThread(vault, 'no-user-text', []);
-    const threads = listThreads(vault);
-    expect(threads[0].title).toBe('no-user-text');
-  });
-
-  it('titles from the first sentence when it is a real one', () => {
-    const vault = makeVault();
-    saveThread(vault, 't-studio', [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Quiz me across Calculus I. One question per page, mixed in order: Limits, Derivatives, Chain rule.' }] }]);
-    saveThread(vault, 't-short', [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Why? Because the derivative is a limit of slopes, and I want to see it.' }] }]);
-    const byId = Object.fromEntries(listThreads(vault).map((t) => [t.id, t.title]));
-    expect(byId['t-studio']).toBe('Quiz me across Calculus I.');
-    // "Why?" is too short to stand as a title, so the opening keeps going.
-    expect(byId['t-short']).toBe('Why? Because the derivative is a limit of slopes, and I want…');
-  });
-
-  it('does not end a title at an abbreviation or a lowercase continuation, and knows CJK stops', () => {
-    const vault = makeVault();
-    const say = (id: string, text: string) => saveThread(vault, id, [{ id: 'u', role: 'user', parts: [{ type: 'text', text }] }]);
-    say('t-eg', 'Explain limits, e.g. what x approaches. Then derivatives.');
-    say('t-lower', 'Walk me through v. 2 of the proof. Slowly please.');
-    say('t-cjk', '什么是导数和极限的关系呢？请详细解释一下这个概念的定义');
-    const byId = Object.fromEntries(listThreads(vault).map((t) => [t.id, t.title]));
-    expect(byId['t-eg']).toBe('Explain limits, e.g. what x approaches.');
-    expect(byId['t-lower']).toBe('Walk me through v. 2 of the proof.');
-    expect(byId['t-cjk']).toBe('什么是导数和极限的关系呢？');
-  });
-
-  it('cuts a long title on a code point, never inside a surrogate pair', () => {
-    const vault = makeVault();
-    saveThread(vault, 'astral', [{ role: 'user', parts: [{ type: 'text', text: `${'x'.repeat(59)}${'\u{1D4B3}'.repeat(10)}` }] }]);
-    const [t] = listThreads(vault);
-    expect(t.title).toBe(`${'x'.repeat(59)}\u{1D4B3}…`);
-    expect(t.title.isWellFormed()).toBe(true);
-  });
-
-  it('trims long titles to ~60 chars', () => {
-    const vault = makeVault();
-    saveThread(vault, 'longone', [{ role: 'user', parts: [{ type: 'text', text: 'x'.repeat(120) }] }]);
-    const threads = listThreads(vault);
-    expect(threads[0].title.length).toBeLessThanOrEqual(61);
   });
 });
 

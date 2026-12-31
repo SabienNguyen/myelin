@@ -38,7 +38,7 @@ never decorative. The graph's mastery scale is separate from its grading verdict
 The neutrals carry a slight blue tint and the single accent is blue. The window is the tinted
 ground (`bg`); the top bar sits directly on it, and the working area (transcript plus side panel)
 is one raised canvas (`bg-panel`) inset from the window edge. There is no navigation rail:
-conversations are switched from the top bar's history menu.
+there is one conversation, so nothing to switch between.
 
 Corners are soft and step down as surfaces nest: `--radius-shell` (14px) for the canvas, the
 composer card and floating popovers; `--radius` (10px) for cards and message bubbles;
@@ -103,10 +103,9 @@ or say nothing.
 
 - Tabs and panels: `SidePanel` owns `stage` / `graph` / `page` / `library`. Extend it.
 - Cross-component events: `panelBus` (`openPage`, `setTab`, `focusMode`).
-- Deep links: `urlState.ts` owns the `#/t/<threadId>[/<tab>|/page/<slug>]` hash. `App` owns the
-  threadId slice, `SidePanel` owns tab/page; each preserves the other's. `#/notebooks` and
-  `#/notebooks/<id>` (`parseNotebookRoute`) sit outside that scheme and replace the workspace;
-  `SidePanel` ignores them.
+- Deep links: `urlState.ts` owns the `#/<tab>` | `#/page/<slug>` hash and `SidePanel` writes it;
+  there is one chat, so no segment names a conversation. Old `#/t/<id>/…` and `#/notebooks…` hashes
+  parse to the chat and `App` rewrites them (`upgradedHash`).
 - Blocks render into `#stage-root` via `StagePortal`.
 - Model output is untrusted: it passes through `scrubModelArtifacts` (`panelBus.ts`) before render,
   because degenerate local models leak raw ChatML control tokens.

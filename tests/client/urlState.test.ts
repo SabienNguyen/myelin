@@ -1,112 +1,101 @@
 import { describe, it, expect } from 'vitest';
-import { notebookHash, parseHash, parseNotebookRoute, serializeHash, type UrlState } from '../../src/client/lib/urlState.js';
+import { parseHash, serializeHash, upgradedHash, STAGE_HASH, type UrlState } from '../../src/client/lib/urlState.js';
+
+const STAGE_DEFAULT = { tab: 'stage', pageSlug: null, tabExplicit: false };
 
 describe('parseHash', () => {
-  it('defaults on an empty hash', () => {
-    expect(parseHash('')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
+  it('defaults on an empty hash, a bare "#", a bare "#/" and unrelated junk', () => {
+    for (const h of ['', '#', '#/', '#garbage']) expect(parseHash(h)).toEqual(STAGE_DEFAULT);
   });
 
-  it('defaults on a bare "#"', () => {
-    expect(parseHash('#')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
+  it('parses a tab segment', () => {
+    expect(parseHash('#/graph')).toEqual({ tab: 'graph', pageSlug: null, tabExplicit: true });
+    expect(parseHash('#/library')).toEqual({ tab: 'library', pageSlug: null, tabExplicit: true });
   });
 
-  it('defaults on unrelated junk', () => {
-    expect(parseHash('#garbage')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
-  });
-
-  it('defaults when the threadId segment is missing', () => {
-    expect(parseHash('#/t/')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
-  });
-
-  it('parses just a threadId', () => {
-    expect(parseHash('#/t/t-abc123')).toEqual({ threadId: 't-abc123', tab: 'stage', pageSlug: null, tabExplicit: false });
-  });
-
-  it('parses threadId + tab', () => {
-    expect(parseHash('#/t/t-abc123/graph')).toEqual({ threadId: 't-abc123', tab: 'graph', pageSlug: null, tabExplicit: true });
-    expect(parseHash('#/t/t-abc123/library')).toEqual({ threadId: 't-abc123', tab: 'library', pageSlug: null, tabExplicit: true });
-  });
-
-  it('parses threadId + page + slug', () => {
-    expect(parseHash('#/t/t-abc123/page/derivatives')).toEqual({
-      threadId: 't-abc123', tab: 'page', pageSlug: 'derivatives', tabExplicit: true,
-    });
+  it('parses page + slug', () => {
+    expect(parseHash('#/page/derivatives')).toEqual({ tab: 'page', pageSlug: 'derivatives', tabExplicit: true });
   });
 
   it('tolerates a page segment with no slug (falls back to null slug)', () => {
-    expect(parseHash('#/t/default/page')).toEqual({ threadId: 'default', tab: 'page', pageSlug: null, tabExplicit: true });
+    expect(parseHash('#/page')).toEqual({ tab: 'page', pageSlug: null, tabExplicit: true });
   });
 
   it('decodes a percent-encoded slug', () => {
-    expect(parseHash('#/t/default/page/a%20b')).toEqual({ threadId: 'default', tab: 'page', pageSlug: 'a b', tabExplicit: true });
-  });
-
-  it('falls back to default threadId for an invalid threadId but keeps parsing the tab', () => {
-    expect(parseHash('#/t/inva!id/graph')).toEqual({ threadId: 'default', tab: 'graph', pageSlug: null, tabExplicit: true });
-  });
-
-  it('accepts a 64-char threadId and rejects a 65-char one', () => {
-    const ok = 'a'.repeat(64);
-    const tooLong = 'a'.repeat(65);
-    expect(parseHash(`#/t/${ok}`).threadId).toBe(ok);
-    expect(parseHash(`#/t/${tooLong}`).threadId).toBe('default');
+    expect(parseHash('#/page/a%20b')).toEqual({ tab: 'page', pageSlug: 'a b', tabExplicit: true });
   });
 
   it('ignores an unrecognized tab segment, defaulting to stage', () => {
-    expect(parseHash('#/t/default/bogus-tab')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
+    expect(parseHash('#/bogus-tab')).toEqual(STAGE_DEFAULT);
   });
 
   it('never throws on malformed percent-encoding', () => {
-    expect(parseHash('#/t/default/page/%')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false });
+    expect(parseHash('#/page/%')).toEqual(STAGE_DEFAULT);
   });
 
   // tabExplicit is the map-as-home signal (SidePanel): a hash that NAMED a tab must never be
   // re-homed, and a hash that merely fell back to the stage default may be.
   it('marks a hash that names the stage tab explicitly as explicit', () => {
-    expect(parseHash('#/t/default/stage')).toEqual({ threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: true });
+    expect(parseHash(STAGE_HASH)).toEqual({ tab: 'stage', pageSlug: null, tabExplicit: true });
+  });
+
+  it('carries no conversation: the state has no thread id at all', () => {
+    expect(Object.keys(parseHash('#/t/anything/graph')).sort()).toEqual(['pageSlug', 'tab', 'tabExplicit']);
+  });
+});
+
+// Hashes the multi-conversation build wrote. They must open the one chat on the same tab, so a
+// bookmark or a link in an old note does not break.
+describe('parseHash on an old #/t/<thread> hash', () => {
+  it('lands on the chat, whatever the thread id was', () => {
+    for (const h of ['#/t/default', '#/t/t-abc123', '#/t/inva!id', '#/t/', '#/t']) expect(parseHash(h)).toEqual(STAGE_DEFAULT);
+    expect(parseHash(`#/t/${'a'.repeat(65)}`)).toEqual(STAGE_DEFAULT);
+  });
+
+  it('keeps the tab and the page', () => {
+    expect(parseHash('#/t/t-abc123/graph')).toEqual({ tab: 'graph', pageSlug: null, tabExplicit: true });
+    expect(parseHash('#/t/t-abc123/library')).toEqual({ tab: 'library', pageSlug: null, tabExplicit: true });
+    expect(parseHash('#/t/default/stage')).toEqual({ tab: 'stage', pageSlug: null, tabExplicit: true });
+    expect(parseHash('#/t/t-abc123/page/derivatives')).toEqual({ tab: 'page', pageSlug: 'derivatives', tabExplicit: true });
+    expect(parseHash('#/t/inva!id/graph')).toEqual({ tab: 'graph', pageSlug: null, tabExplicit: true });
+  });
+});
+
+describe('parseHash on an old #/notebooks hash', () => {
+  it('lands on the chat, not on a screen that no longer exists', () => {
+    for (const h of ['#/notebooks', '#/notebooks/nb-abc', '#/notebooks/..%2Fetc']) expect(parseHash(h)).toEqual(STAGE_DEFAULT);
   });
 });
 
 describe('serializeHash', () => {
-  it('serializes the stage tab as just the thread', () => {
-    expect(serializeHash({ threadId: 'default', tab: 'stage', pageSlug: null })).toBe('#/t/default');
+  it('serializes the un-named stage as the bare root', () => {
+    expect(serializeHash({ tab: 'stage', pageSlug: null })).toBe('#/');
   });
 
   it('serializes a non-page, non-stage tab', () => {
-    expect(serializeHash({ threadId: 't-abc', tab: 'graph', pageSlug: null })).toBe('#/t/t-abc/graph');
-    expect(serializeHash({ threadId: 't-abc', tab: 'library', pageSlug: null })).toBe('#/t/t-abc/library');
+    expect(serializeHash({ tab: 'graph', pageSlug: null })).toBe('#/graph');
+    expect(serializeHash({ tab: 'library', pageSlug: null })).toBe('#/library');
   });
 
-  it('serializes the page tab with a slug', () => {
-    expect(serializeHash({ threadId: 't-abc', tab: 'page', pageSlug: 'derivatives' })).toBe(
-      '#/t/t-abc/page/derivatives',
-    );
+  it('serializes the page tab with a slug, encoding special characters', () => {
+    expect(serializeHash({ tab: 'page', pageSlug: 'derivatives' })).toBe('#/page/derivatives');
+    expect(serializeHash({ tab: 'page', pageSlug: 'a b/c' })).toBe('#/page/a%20b%2Fc');
   });
 
-  it('encodes special characters in the slug', () => {
-    expect(serializeHash({ threadId: 'default', tab: 'page', pageSlug: 'a b/c' })).toBe(
-      '#/t/default/page/a%20b%2Fc',
-    );
-  });
-
-  it('falls back to the bare thread when tab is page but no slug is set', () => {
-    expect(serializeHash({ threadId: 'default', tab: 'page', pageSlug: null })).toBe('#/t/default');
-  });
-
-  it('falls back to a default threadId when given an invalid one', () => {
-    expect(serializeHash({ threadId: 'inva!id', tab: 'stage', pageSlug: null })).toBe('#/t/default');
+  it('falls back to the root when tab is page but no slug is set', () => {
+    expect(serializeHash({ tab: 'page', pageSlug: null })).toBe('#/');
   });
 });
 
 describe('parseHash/serializeHash round-trip', () => {
-  // The stage default serializes to a bare `#/t/<id>` (no tab segment), so it parses back as
-  // NOT explicit; every other tab is named in the hash and parses back explicit.
+  // The un-named stage serializes to the bare root, so it parses back as NOT explicit; every other
+  // tab is named in the hash and parses back explicit.
   const cases: UrlState[] = [
-    { threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false },
-    { threadId: 't-abc123', tab: 'graph', pageSlug: null, tabExplicit: true },
-    { threadId: 't-abc123', tab: 'library', pageSlug: null, tabExplicit: true },
-    { threadId: 't-abc123', tab: 'page', pageSlug: 'derivatives', tabExplicit: true },
-    { threadId: 'default', tab: 'page', pageSlug: 'a b/c', tabExplicit: true },
+    { tab: 'stage', pageSlug: null, tabExplicit: false },
+    { tab: 'graph', pageSlug: null, tabExplicit: true },
+    { tab: 'library', pageSlug: null, tabExplicit: true },
+    { tab: 'page', pageSlug: 'derivatives', tabExplicit: true },
+    { tab: 'page', pageSlug: 'a b/c', tabExplicit: true },
   ];
 
   it.each(cases)('round-trips %j', (state) => {
@@ -114,19 +103,23 @@ describe('parseHash/serializeHash round-trip', () => {
   });
 });
 
-describe('parseNotebookRoute / notebookHash', () => {
-  it('recognises the notebooks home and one notebook, and leaves thread hashes alone', () => {
-    expect(parseNotebookRoute('#/notebooks')).toEqual({ notebookId: null });
-    expect(parseNotebookRoute('#/notebooks/nb-abc')).toEqual({ notebookId: 'nb-abc' });
-    expect(parseNotebookRoute('#/t/default')).toBeNull();
-    expect(parseNotebookRoute('')).toBeNull();
+describe('upgradedHash', () => {
+  it('rewrites an old thread hash to the same tab without the thread', () => {
+    expect(upgradedHash('#/t/t-abc/graph')).toBe('#/graph');
+    expect(upgradedHash('#/t/default/page/chain-rule')).toBe('#/page/chain-rule');
+    expect(upgradedHash('#/t/default')).toBe('#/');
   });
-  it('treats an id outside the allowlist as the home grid, not a notebook', () => {
-    expect(parseNotebookRoute('#/notebooks/..%2Fetc')).toEqual({ notebookId: null });
-    expect(notebookHash('../x')).toBe('#/notebooks');
+
+  it('keeps an explicitly named Stage explicit', () => {
+    expect(upgradedHash('#/t/default/stage')).toBe(STAGE_HASH);
   });
-  it('round-trips', () => {
-    expect(parseNotebookRoute(notebookHash('nb-1'))).toEqual({ notebookId: 'nb-1' });
-    expect(notebookHash()).toBe('#/notebooks');
+
+  it('sends every notebooks hash to the chat', () => {
+    expect(upgradedHash('#/notebooks')).toBe('#/');
+    expect(upgradedHash('#/notebooks/nb-abc')).toBe('#/');
+  });
+
+  it('leaves a current hash alone', () => {
+    for (const h of ['', '#/', '#/graph', '#/stage', '#/page/chain-rule']) expect(upgradedHash(h)).toBeNull();
   });
 });

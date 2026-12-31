@@ -6,7 +6,6 @@ import type { GraphNodeMeta } from '../../src/client/lib/graphLayout.js';
 import type { Subgraph } from '../../src/client/components/GraphPanel.js';
 // Top-level, not awaited inside the test: GraphPanel pulls in React, sigma and the rest of the
 // graph UI, and a cold load of that under a full parallel run outlasted the 5s per-test timeout.
-import { notebookSubgraph } from '../../src/client/components/GraphPanel.js';
 import {
   type MasteryGraph, type GraphColors, type Point,
   withAlpha, seedPosition, syncGraph, densityScale, SEED_JITTER, resolveGraphColors,
@@ -379,20 +378,5 @@ describe('edgeReducer', () => {
     graph.mergeEdgeWithKey('e1', 'a', 'b', {});
     const reduce = edgeReducer(graph, new Set(['a']), 'rgba(0,0,0,0.35)');
     expect(reduce('e1', { size: 1, color: 'orig' })).toEqual({ size: 1, color: 'rgba(0,0,0,0.35)', zIndex: 0 });
-  });
-});
-
-describe('notebookSubgraph', () => {
-  it('keeps only the notebook’s pages and the links between them', () => {
-    const nodes = ['a', 'b', 'c', 'd'].map((slug) => ({ slug, daysLeft: null }));
-    const edges = [
-      { src: 'a', dst: 'b', type: 'prereq' as const },
-      { src: 'b', dst: 'c', type: 'deepens' as const }, // c is outside the notebook
-      { src: 'd', dst: 'a', type: 'prereq' as const },
-    ];
-    const sub = notebookSubgraph(nodes, edges, ['a', 'b', 'd']);
-    expect(sub.nodes.map((n) => n.slug)).toEqual(['a', 'b', 'd']);
-    expect(sub.edges.map((e) => `${e.src}>${e.dst}`)).toEqual(['a>b', 'd>a']);
-    expect(sub.seedSlug).toBeNull();
   });
 });

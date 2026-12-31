@@ -76,10 +76,13 @@ and decays it over time, so the picture moves down as well as up.
   <img src="docs/screenshots/graph.png" alt="The mastery graph after a real sitting" width="520">
 </p>
 
-**Notebooks keep a subject together.** A notebook holds one subject's conversations and the
-Library sources you pick for it. Its card shows what is due and how much of it you have proven, both
-worked out from your evidence every time you open it. A conversation started inside a notebook tells
-the tutor which material to draw on first. Open them from **Notebooks** in the top bar.
+**One continuous chat.** There is a single conversation, centred on your learning path, and it picks
+up where it left off every time you open the app. What you have learned lives in the knowledge graph
+and the review queue, not in a list of chats, so there is nothing to file or switch between. Earlier
+builds had notebooks and multiple conversations; both are gone from the app. Nothing on disk was
+deleted: `.harness/notebooks.json` and any extra `.harness/sessions/<id>.json` files stay where they
+were, unread. The one chat is `.harness/sessions/default.json`, the file every earlier build already
+used for its default conversation, and old `#/t/<id>/…` and `#/notebooks` links open it.
 
 ## Why it's different
 
@@ -472,7 +475,7 @@ The e2e suite spins up the real backend and a real Engram server (fake embedding
 fixture vaults) with the tutor replaced by a scripted model, then drives the built SPA with a real
 browser: the full tutor loop (quick_check → grade → evidence on disk), the whole coding flow
 (predict gate → editor → real tests → evidence), the exercise Help tab, the contextual graph,
-conversation history (restore, switch, APG keyboard menu), diagram labelling (an entity-escaped
+diagram labelling (an entity-escaped
 SVG, coincident pins, and a duplicate label — the three shapes a live tutor actually produced),
 and video ingest (a fake `yt-dlp` serves captions with no network). On a machine that ships a pinned Chromium:
 `PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium npm run e2e`.

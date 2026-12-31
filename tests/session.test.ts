@@ -8,7 +8,6 @@ import {
   createTutorSession, guardMcpTools, isProgressQuestion, isSelectedPassage, relatedPattern,
   turnBlockTools,
 } from '../src/server/session.js';
-import { attachThread, createNotebook } from '../src/server/notebookStore.js';
 import { streamModel, turnsModel } from './mockModel.js';
 import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 import { readQueue } from '../src/server/queueStore.js';
@@ -161,24 +160,26 @@ describe('evidence guardrail', () => {
     expect(JSON.stringify(calls[0].messages)).toMatch(/SESSION CONTEXT/);
   }, 30_000);
 
+  // notebooks.json is left on disk by the one-chat change; a vault that still has one filing this
+  // very thread must read exactly like a vault without it.
+  it('ignores a leftover notebooks.json: the bootstrap carries no Notebook line', async () => {
+    mkdirSync(join(vault, '.harness'), { recursive: true });
+    writeFileSync(join(vault, '.harness', 'notebooks.json'), JSON.stringify([
+      { id: 'nb-old', title: 'Arithmetic drills', createdAt: '2026-01-01T00:00:00.000Z', threads: ['default'], sources: [] },
+    ]));
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model });
+    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'default')).text();
+    const sent = JSON.stringify(calls[0].messages);
+    expect(sent).toMatch(/SESSION CONTEXT/);
+    expect(sent).not.toMatch(/Notebook:/);
+    expect(sent).not.toMatch(/Arithmetic drills/);
+  });
+
   // Context placement is a caching decision: the transcript's prefix is what the cache
   // breakpoints reuse, so per-turn HARNESS notes go at the TAIL (after the history) and only the
   // first turn's bootstrap leads. A prepended note would shift every byte of the history and
   // force a full input re-read on that turn and the next.
-  it('tells the tutor which notebook a filed conversation belongs to, and only that one', async () => {
-    const nb = createNotebook(vault, 'Arithmetic drills');
-    attachThread(vault, nb.id, 'nb-filed');
-    const filed = textOnly();
-    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model: filed.model });
-    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'nb-filed')).text();
-    expect(JSON.stringify(filed.calls[0].messages)).toMatch(/notebook \\"Arithmetic drills\\"/);
-
-    const loose = textOnly();
-    const other = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model: loose.model });
-    await (await other.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'nb-loose')).text();
-    expect(JSON.stringify(loose.calls[0].messages)).not.toMatch(/Notebook:/);
-  });
-
   it('puts per-turn harness notes at the tail of the transcript, bootstrap at the head', async () => {
     const { model, calls } = textOnly();
     const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any,
