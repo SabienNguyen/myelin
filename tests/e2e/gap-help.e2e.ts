@@ -34,11 +34,12 @@ test('Help tab: composer submits, a hint exchange renders in the transcript insi
   });
 
   const firstChat = page.waitForResponse((res) => res.url().endsWith('/api/chat'));
-  // Own thread, deliberately: gap-exercise.e2e.ts runs first against the SAME backend and leaves
-  // its finished conversation in the default thread. The scripted model pops turns off one global
+  // A fresh chat, deliberately: gap-exercise.e2e.ts runs first against the SAME backend and leaves
+  // its finished conversation in the one chat. The scripted model pops turns off one global
   // counter (scripted-model.cjs), so this test's one chat turn consumes script turn 3 — the
-  // staging turn added for it — and a fresh thread keeps that staging the only thing on stage.
-  await page.goto('/#/t/e2e-gap-help');
+  // staging turn added for it — and an archived chat keeps that staging the only thing on stage.
+  expect((await page.request.post('/api/thread/reset')).ok()).toBe(true);
+  await page.goto('/#/stage');
   await page.getByRole('textbox', { name: 'Ask your tutor…' }).fill('Practice stream-consumer with a code exercise');
   await page.keyboard.press('Enter');
   await firstChat;

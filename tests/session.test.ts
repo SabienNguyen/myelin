@@ -176,6 +176,46 @@ describe('evidence guardrail', () => {
     expect(sent).not.toMatch(/Arithmetic drills/);
   });
 
+  // After Start fresh, the new chat's system prompt opens with the archived chat's summary. The
+  // system prompt is the head of the cached prefix, so it has to be identical on every turn of the
+  // chat: nothing about the turn may leak into it.
+  it('puts the carry-over in the system prompt, byte-identical on every turn, with recall on offer', async () => {
+    const v = mkdtempSync(join(tmpdir(), 'lwh-carry-'));
+    mkdirSync(join(v, 'pages'), { recursive: true });
+    mkdirSync(join(v, '.harness', 'archive'), { recursive: true });
+    writeFileSync(join(v, '.harness', 'archive', '2026-12-31T22-15-04.123Z.md'), 'archived: 2026-12-31\n\nmonad laws');
+    writeFileSync(join(v, '.harness', 'carryover.json'), JSON.stringify({
+      fromArchive: '2026-12-31T22-15-04.123Z', createdAt: '2026-12-31T22:15:04.123Z',
+      summary: 'The student studied monads and wants worked examples first. Costs $& and $1 each.',
+    }));
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault: v, models: {} } as any, { model });
+    const ask = (id: string, t: string) => ({ id, role: 'user', parts: [{ type: 'text', text: t }] });
+    await (await session.respond([ask('u1', 'explain the monad laws please') as any], 'learn')).text();
+    await (await session.respond([
+      ask('u1', 'explain the monad laws please'),
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Left identity, right identity, associativity.' }] },
+      ask('u2', 'and what about associativity in practice?'),
+    ] as any[], 'learn')).text();
+
+    const [first, second] = calls.map((c) => c.system!);
+    expect(first).toContain('Previously in this chat (archived 2026-12-31)');
+    expect(first).toContain('The student studied monads and wants worked examples first. Costs $& and $1 each.');
+    expect(first).toContain('search_past_chats');
+    expect(first.indexOf('Previously in this chat')).toBeLessThan(first.indexOf('Teach one concept at a time'));
+    expect(calls[0].tools?.map((t: any) => t.name)).toContain('search_past_chats');
+    expect(second).toBe(first);
+  }, 30_000);
+
+  it('has no carry-over section and no recall tool before the first reset', async () => {
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model });
+    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'explain the monad laws please' }] }] as any, 'learn')).text();
+    expect(calls[0].system).not.toContain('Previously in this chat');
+    expect(calls[0].system).not.toContain('search_past_chats');
+    expect(calls[0].tools?.map((t: any) => t.name)).not.toContain('search_past_chats');
+  }, 30_000);
+
   // Context placement is a caching decision: the transcript's prefix is what the cache
   // breakpoints reuse, so per-turn HARNESS notes go at the TAIL (after the history) and only the
   // first turn's bootstrap leads. A prepended note would shift every byte of the history and

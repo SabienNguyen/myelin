@@ -56,7 +56,7 @@ describe('CommandPalette', () => {
     expect(screen.queryByRole('option', { name: /Stubby/ })).toBeNull();
     expect(requested).toEqual(['/api/graph']);
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'PagesChain rulepracticing', 'ActionsOpen the graph', 'Open the libraryprogress, reviews, sources',
+      'PagesChain rulepracticing', 'ActionsOpen the graph', 'Start fresharchive this chat', 'Open the libraryprogress, reviews, sources',
     ]);
     // No conversation or notebook group survives the one-chat change.
     expect(screen.queryByText('Conversations')).toBeNull();

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readStance, readStances, setStance, STANCE_INSTRUCTIONS } from '../src/server/stanceStore.js';
+import { clearStance, readStance, readStances, setStance, STANCE_INSTRUCTIONS } from '../src/server/stanceStore.js';
 import { STANCE_COMMANDS } from '../src/shared/commands.js';
 
 const freshVault = () => mkdtempSync(join(tmpdir(), 'lwh-stance-'));
@@ -17,6 +17,15 @@ describe('stanceStore', () => {
     expect(readStance(vault, 't2')).toBe('advanced');
     setStance(vault, 't1', 'intermediate'); // a new stance command replaces the old
     expect(readStance(vault, 't1')).toBe('intermediate');
+  });
+
+  it('clearStance drops only the named thread and tolerates a missing entry', () => {
+    const vault = freshVault();
+    setStance(vault, 'keep', 'beginner');
+    setStance(vault, 'gone', 'advanced');
+    clearStance(vault, 'gone');
+    clearStance(vault, 'never-existed'); // no-op, no throw, no file churn
+    expect(readStances(vault)).toEqual({ keep: 'beginner' });
   });
 
   it('a corrupt or off-shape file reads as empty, and unknown values are dropped', () => {

@@ -1,6 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { buildBootstrapContext, buildInstructions } from '../src/server/prompt.js';
 
+describe('carry-over note in the system prompt', () => {
+  const note = { date: '2026-12-31', summary: 'Studied monads. $& stays literal.' };
+  const turnWith = (facts: string[]) => ({ tools: new Set<string>(), facts: new Set(facts) });
+  it.each(['tutor', 'chat'] as const)('%s: heads the prompt with the note when one exists, and with nothing otherwise', (variant) => {
+    const withNote = buildInstructions(turnWith(['carryover']), variant, note);
+    expect(withNote).toContain('Previously in this chat (archived 2026-12-31)\nStudied monads. $& stays literal.');
+    expect(withNote).not.toMatch(/\{\{carryover\}\}|<!--/);
+    const without = buildInstructions(turnWith([]), variant);
+    expect(without).not.toContain('Previously in this chat');
+    expect(without).not.toContain('{{carryover}}');
+  });
+  it('is the same bytes for the same note', () => {
+    expect(buildInstructions(turnWith(['carryover']), 'tutor', note)).toBe(buildInstructions(turnWith(['carryover']), 'tutor', { ...note }));
+  });
+});
+
 describe('prompt assembly', () => {
   it('instructions include the evidence rule', () => {
     expect(buildInstructions()).toMatch(/record_evidence/);

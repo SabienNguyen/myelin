@@ -15,8 +15,8 @@ import { join } from 'node:path';
 test.use({ baseURL: 'http://localhost:4178' });
 
 test('an aside answers under its message, survives reload, and the tutor hears about it at grading', async ({ page }) => {
-  const thread = `aside-${Date.now()}`;
-  await page.goto(`/#/t/${thread}`);
+  expect((await page.request.post('/api/thread/reset')).ok()).toBe(true);
+  await page.goto('/#/stage');
   const transcript = page.getByLabel('Conversation transcript');
 
   const first = page.waitForResponse((r) => r.url().endsWith('/api/chat'));
