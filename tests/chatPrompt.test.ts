@@ -70,8 +70,8 @@ describe('chat condition terms are real', () => {
   it("promptConditionTerms('chat') are the chat file's own terms, not the tutor file's", () => {
     const terms = promptConditionTerms('chat');
     expect(terms.sort()).toEqual([
-      'fact:sources', 'tool:find_canonical_sources', 'tool:find_recent_papers',
-      'tool:read_url', 'tool:web_search', 'tool:write_page',
+      'fact:carryover', 'fact:sources', 'tool:find_canonical_sources', 'tool:find_recent_papers',
+      'tool:read_url', 'tool:search_past_chats', 'tool:web_search', 'tool:write_page',
     ].sort());
     expect(terms).not.toContain('tool:quick_check'); // tutor-only condition — separate cache per variant
   });

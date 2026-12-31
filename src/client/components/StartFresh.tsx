@@ -36,8 +36,9 @@ export function StartFresh({ onFresh }: { onFresh: () => void }) {
     setError(null);
     try {
       await startFresh();
+      // No focus call here: the dialog's button unmounts and the new chat's composer takes focus
+      // as it mounts (Thread.tsx autofocuses it), which is where the learner types next.
       setOpen(false);
-      triggerRef.current?.focus();
       onFresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

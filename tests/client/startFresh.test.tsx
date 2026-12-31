@@ -131,7 +131,7 @@ describe('Start fresh — in the app', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(document.querySelector('.topbar')).toBe(topbar);
     expect(document.querySelector('.app > [role="status"]')!.textContent).toBe('Chat archived. A new chat has started.');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Start fresh' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Ask your tutor…' })));
   });
 
   it('is offered by the command palette and opens the same confirmation', async () => {
