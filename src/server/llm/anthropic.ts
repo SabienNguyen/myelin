@@ -60,6 +60,29 @@ type WireEvent =
   | { type: 'ping' }
   | { type: 'error'; error?: { type?: string; message?: string } };
 
+/** A thinking part this wire can send back. The API verifies each echoed thinking block by its
+ * signature and rejects the whole request when one is missing, so a block with neither a
+ * signature nor a redacted payload (reasoning from another provider's turn, e.g. an OpenRouter or
+ * DeepSeek model earlier in the same thread, or a signature lost in storage) is dropped instead.
+ * Dropping is safe: the API ignores previous turns' thinking anyway, so only the reasoning is lost. */
+function echoable(part: ContentPart): boolean {
+  return part.type !== 'thinking' || part.redacted !== undefined || part.signature !== undefined;
+}
+
+/** Index of the last user message that is a real turn (any content besides tool results). Thinking
+ * is echoed only from there on: that is the in-flight tool loop, the one place the API needs it
+ * (a tool_use must keep its preceding thinking block) and the one place it checks the blocks are
+ * byte-identical to what it sent. Earlier turns' thinking is stripped by the API anyway, so
+ * omitting it changes nothing the model sees, and a stale block (an older storage shape, a
+ * reshaped turn, another provider's reasoning) can no longer fail the whole request. */
+function currentLoopStart(messages: ChatRequest['messages']): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user' && m.content.some((p) => p.type !== 'tool-result')) return i;
+  }
+  return 0;
+}
+
 function contentBlock(part: ContentPart): Json {
   switch (part.type) {
     case 'text':
@@ -111,7 +134,15 @@ function buildBody(modelId: string, req: ChatRequest, stream: boolean): Json {
   // The wire's default entry lifetime is 5m; '1h' is only serialized when asked for, so the body
   // stays byte-identical for callers that never set cacheTtl.
   const cacheCtl = req.cacheTtl === '1h' ? { ...CACHE, ttl: '1h' } : CACHE;
-  const messages = req.messages.map((m) => ({ role: m.role, content: m.content.map(contentBlock) }));
+  const loopStart = currentLoopStart(req.messages);
+  const messages = req.messages
+    .map((m, i) => ({
+      role: m.role,
+      content: m.content.filter((p) => echoable(p) && (i >= loopStart || p.type !== 'thinking')).map(contentBlock),
+    }))
+    // A message left empty by the filter (an assistant turn that was only reasoning) would 400 on
+    // its own; the API accepts the consecutive same-role turns dropping it leaves.
+    .filter((m) => m.content.length > 0);
   if (req.cache) {
     // Two history breakpoints of the wire's four-breakpoint budget (tools and system below take
     // the other two). The LAST message's tail makes the growing history reusable turn to turn.
