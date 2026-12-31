@@ -25,8 +25,8 @@ interface SetupState {
 /** The split the Anthropic card saves: Sonnet where the learner reads the prose, Haiku for the
  *  mechanical roles. Not Opus — the tutor runs every turn, and spending that is the user's call. */
 const CLAUDE_ROLES = {
-  tutor: 'claude-sonnet-5', grader: 'claude-haiku-4-5', quiz_gen: 'claude-sonnet-5',
-  card_gen: 'claude-haiku-4-5', compile: 'claude-sonnet-5',
+  tutor: 'claude-sonnet-5-6', grader: 'claude-haiku-5-5', quiz_gen: 'claude-sonnet-5-6',
+  card_gen: 'claude-haiku-5-5', compile: 'claude-sonnet-5-6',
 };
 
 /** What the OpenAI card points every role at: the oai: route (OpenAI's own Responses API, with
