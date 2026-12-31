@@ -17,7 +17,8 @@ Steps:
    - `difficulty`: 1-5, your best estimate.
    - `status`: `"draft"`.
 3. After each `write_page` call, it returns `proposedLinks` with verification instructions — follow
-   them and call `link_pages`/`unlink_pages` as directed before moving to the next concept.
+   them and call `link_pages` as directed before moving to the next concept. You cannot remove
+   links; drop a candidate you cannot justify instead.
 4. Prefer linking to an existing vault page over creating a near-duplicate new one.
 
 Hard rules:

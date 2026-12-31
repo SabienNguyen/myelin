@@ -9,6 +9,7 @@ import { syncOutbound } from '../src/server/anki/outbound.js';
 import { Engram } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
 import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
+import { seedPracticing } from './seedStanding.js';
 
 
 const received: any[] = [];
@@ -72,15 +73,11 @@ async function makeVaultEngram(student: string, slug: string, title: string) {
   return { vault, cfg, lw };
 }
 
-async function bringToPracticing(lw: Engram, student: string, slug: string) {
-  await lw.call('record_evidence', { student, slug, kind: 'explained-correctly', note: 'seed 1' });
-  await lw.call('record_evidence', { student, slug, kind: 'applied-correctly', note: 'seed 2' });
-}
 
 describe('syncOutbound — ledger dedup and update-in-place', () => {
   it('pushes new cards then skips unchanged cards on a second run', async () => {
     const { vault, cfg, lw } = await makeVaultEngram('kid1', 'derivatives', 'Derivatives');
-    await bringToPracticing(lw, 'kid1', 'derivatives');
+    seedPracticing(vault, 'kid1', 'derivatives');
     const anki = new AnkiClient(url);
     const generateCards = async () => [{ front: 'Q1', back: 'A1' }, { front: 'Q2', back: 'A2' }];
 
@@ -105,7 +102,7 @@ describe('syncOutbound — ledger dedup and update-in-place', () => {
   // hold push N on disk by the time push N+1 starts.
   it('has persisted each push before the next one begins', async () => {
     const { vault, cfg, lw } = await makeVaultEngram('kid-flush', 'limits', 'Limits');
-    await bringToPracticing(lw, 'kid-flush', 'limits');
+    seedPracticing(vault, 'kid-flush', 'limits');
     const real = new AnkiClient(url);
     const ledgerPath = join(vault, '.harness', 'anki-map.json');
     const onDiskAtEachAdd: number[] = [];
@@ -124,8 +121,8 @@ describe('syncOutbound — ledger dedup and update-in-place', () => {
   }, 30_000);
 
   it('updates notes in place when generated card content changes', async () => {
-    const { cfg, lw } = await makeVaultEngram('kid2', 'chain-rule', 'Chain Rule');
-    await bringToPracticing(lw, 'kid2', 'chain-rule');
+    const { vault, cfg, lw } = await makeVaultEngram('kid2', 'chain-rule', 'Chain Rule');
+    seedPracticing(vault, 'kid2', 'chain-rule');
     const anki = new AnkiClient(url);
 
     const first = await syncOutbound(lw, anki, cfg, {
@@ -142,8 +139,8 @@ describe('syncOutbound — ledger dedup and update-in-place', () => {
   }, 30_000);
 
   it('never promotes past 4 cards per page even if more are generated', async () => {
-    const { cfg, lw } = await makeVaultEngram('kid3', 'limits', 'Limits');
-    await bringToPracticing(lw, 'kid3', 'limits');
+    const { vault, cfg, lw } = await makeVaultEngram('kid3', 'limits', 'Limits');
+    seedPracticing(vault, 'kid3', 'limits');
     const anki = new AnkiClient(url);
     const generateCards = async () => [
       { front: 'Q1', back: 'A1' }, { front: 'Q2', back: 'A2' },
@@ -176,8 +173,8 @@ describe('syncOutbound — ledger dedup and update-in-place', () => {
     // entire run and NO page synced.
     writeFileSync(join(vault, 'pages', 'ghost.md'),
       '---\ntitle: Ghost\ndifficulty: 1\nstatus: solid\n---\nsoon gone');
-    await bringToPracticing(lw, 'kid6', 'derivatives');
-    await bringToPracticing(lw, 'kid6', 'ghost');
+    seedPracticing(vault, 'kid6', 'derivatives');
+    seedPracticing(vault, 'kid6', 'ghost');
     rmSync(join(vault, 'pages', 'ghost.md')); // snapshot re-reads disk, so read_page('ghost') now errs
     const anki = new AnkiClient(url);
     const res = await syncOutbound(lw, anki, cfg, { generateCards: async () => [{ front: 'Q', back: 'A' }] });
@@ -213,8 +210,8 @@ describe('syncOutbound — one page failing generation does not abort the run', 
     const { vault, cfg, lw } = await makeVaultEngram('kid6', 'good-page', 'Good Page');
     writeFileSync(join(vault, 'pages', 'bad-page.md'),
       '---\ntitle: Bad Page\ndifficulty: 1\nstatus: solid\n---\nmath-heavy content');
-    await bringToPracticing(lw, 'kid6', 'good-page');
-    await bringToPracticing(lw, 'kid6', 'bad-page');
+    seedPracticing(vault, 'kid6', 'good-page');
+    seedPracticing(vault, 'kid6', 'bad-page');
     const anki = new AnkiClient(url);
 
     const result = await syncOutbound(lw, anki, cfg, {
@@ -237,8 +234,8 @@ describe('syncOutbound — one page failing to PUSH does not abort the run', () 
     const { vault, cfg, lw } = await makeVaultEngram('kid7', 'ok-page', 'OK Page');
     writeFileSync(join(vault, 'pages', 'dupe-page.md'),
       '---\ntitle: Dupe Page\ndifficulty: 1\nstatus: solid\n---\ncontent for the dupe page');
-    await bringToPracticing(lw, 'kid7', 'ok-page');
-    await bringToPracticing(lw, 'kid7', 'dupe-page');
+    seedPracticing(vault, 'kid7', 'ok-page');
+    seedPracticing(vault, 'kid7', 'dupe-page');
 
     // A dedicated mock that rejects addNote for the dupe page's card the way AnkiConnect rejects a
     // duplicate, and succeeds for everything else.

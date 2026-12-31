@@ -708,6 +708,72 @@ describe('proving evidence cannot be talked into existence', () => {
     }
     expect(calls).toHaveLength(3);
   });
+
+  // `explained-correctly` was the one positive kind the guard let through free. Two ungraded calls
+  // took a page unseen -> practicing (isKnown, so dependents unlocked), and one free call stacked
+  // on a graded block bought a second rung from a single check. It now needs a grade credit for
+  // THAT page this turn; a model-grader's CORRECT verdict is such a credit (capApplied turns model
+  // passes into explained-correctly credits), so honest open-answer grading is unaffected.
+  describe('explained-correctly needs a grade for that page this turn', () => {
+    it('refuses it when nothing was graded, and says how to earn it (stage a gradable block)', async () => {
+      const { tools, calls } = evidenceTool([], vault);
+      const res: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'they said it in chat' });
+      const text = String(res.content?.[0]?.text ?? '');
+      expect(res.isError).toBe(true);
+      expect(text).toMatch(/quick_check/);
+      expect(text).toMatch(/not your own judgment/i);
+      expect(calls).toHaveLength(0);
+      expect(readFileSync(join(vault, '.harness', 'guardrail.log'), 'utf8'))
+        .toMatch(/refused explained-correctly for "arith"/);
+    });
+
+    it('refuses two free calls in a row — the unseen -> practicing walk', async () => {
+      const { tools, calls } = evidenceTool([]);
+      for (let i = 0; i < 2; i++) {
+        const res: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: `free ${i}` });
+        expect(res.isError).toBe(true);
+      }
+      expect(calls).toHaveLength(0);
+    });
+
+    it('a credit for a DIFFERENT page, or a different kind, does not pay for it', async () => {
+      const { tools, calls } = evidenceTool([
+        { slug: 'other', kind: 'explained-correctly' },
+        { slug: 'arith', kind: 'applied-correctly' },
+      ]);
+      const res: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'free' });
+      expect(res.isError).toBe(true);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('allows it when the grader earned it (a model-grader credit counts)', async () => {
+      const { tools, calls } = evidenceTool([{ slug: 'arith', kind: 'explained-correctly' }]);
+      const res: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'open answer: graded correct' });
+      expect(res.isError).toBeUndefined();
+      expect(calls).toHaveLength(1);
+    });
+
+    it('the credit is consumed: one grade pays for one record, not two', async () => {
+      const { tools, calls } = evidenceTool([{ slug: 'arith', kind: 'explained-correctly' }], vault);
+      await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'graded' });
+      const again: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'graded, again' });
+      expect(again.isError).toBe(true);
+      expect(String(again.content?.[0]?.text ?? '')).toMatch(/already recorded/i);
+      expect(calls).toHaveLength(1);
+      expect(readFileSync(join(vault, '.harness', 'guardrail.log'), 'utf8'))
+        .toMatch(/refused duplicate explained-correctly for "arith"/);
+    });
+
+    it('one graded check no longer carries a free explained-correctly on top of the machine record', async () => {
+      // P3/P5 from learning-flow.md: one mechanical grade plus a free explained record walked a page
+      // two rungs from a single check.
+      const { tools, calls } = evidenceTool([{ slug: 'arith', kind: 'applied-correctly' }]);
+      await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'applied-correctly', note: 'graded' });
+      const free: any = await tools[0].execute!({ student: 'kid', slug: 'arith', kind: 'explained-correctly', note: 'extra' });
+      expect(free.isError).toBe(true);
+      expect(calls).toHaveLength(1);
+    });
+  });
 });
 
 /**

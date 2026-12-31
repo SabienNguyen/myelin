@@ -483,7 +483,7 @@ automatic when it's public (forks included), or via a `ENGRAM_CI_TOKEN` fine-gra
 secret if it's private. When neither works, CI stays green on the ungated steps and prints a
 warning saying why.
 
-## The evidence model, in five lines
+## The evidence model, in six lines
 
 1. Mastery levels: `unseen → exposed → practicing → mastered` — they change **only** through
    `record_evidence`, never by presenting material, never promoted from mere recall.
@@ -492,10 +492,18 @@ warning saying why.
 3. Evidence kinds: `exposed`, `explained-correctly`, `applied-correctly`, `rubric-passed` (a
    model's rubric judgment on produced work — its own kind, so it never launders into applied
    evidence), `struggled`, `misconception` (with a note) — and a machine check outranks a
-   model's opinion.
+   model's opinion. The tutor cannot record `explained-correctly`, `applied-correctly` or
+   `rubric-passed` for a page unless this turn's grading for that page earned exactly that kind
+   (a model-grader's verdict counts for `explained-correctly`; each grade pays for one record).
+   An explanation typed in chat is not graded: the tutor stages a `quick_check` so it can be.
 4. Anki reviews have a ceiling: a review maps to `exposed`, which never promotes — and, because an
    `exposed` that raises no level counts as an encounter rather than a confirmation, never resets
    the decay clock either, so a flashcard streak buys a `practicing` page no extra days. A lapse
    maps to `struggled`. Flashcards alone can never mint `applied-correctly`.
 5. If a graded block isn't followed by a `record_evidence` call, the guardrail nudges the tutor
    once, then logs to `vault/.harness/guardrail.log`.
+6. A page climbs **at most one rung per UTC day**, enforced by Engram for every writer. Further
+   positive evidence the same day is recorded but leaves the level alone, and the tool result says
+   so (`promotionDeferred`), so the tutor never announces a level change that did not happen.
+   The background compile agent holds no evidence tool at all: reads, `link_pages` and a
+   `write_page` that can only create new pages.
