@@ -1,5 +1,6 @@
 import { panelBus, scrubModelArtifacts } from '../lib/panelBus.js';
 import { usePageTitle } from '../lib/pageTitles.js';
+import { toolFailure } from '../lib/workingSteps.js';
 
 // Fallback UI for MCP (server-side) tool calls in the transcript. The learner should see a
 // quiet status line — "✓ evidence recorded" — never raw JSON args, retries, or tool plumbing.
@@ -35,6 +36,8 @@ const LABELS: Record<string, [string, string]> = {
   read_url: ['read a web page', 'could not read the page'],
   WebSearch: ['searched the web', 'web search failed'],
   WebFetch: ['read a web page', 'could not read the page'],
+  // Anthropic's web search runs code on its side to filter results; that is the call this names.
+  code_execution: ['ran code', 'code run failed'],
 };
 
 // Tools that act on ONE page, and the verb their chip leads with. "read a page" twice in a row
@@ -56,7 +59,15 @@ const PENDING: Record<string, string> = {
   search: 'searching your notes…',
   web_search: 'searching the web…',
   read_url: 'reading a web page…',
+  code_execution: 'running code…',
 };
+
+/** The chip's wording for a call that is running, done or failed. The activity timeline reads the
+ *  same table, so a step is never worded two ways. */
+export function toolLabel(toolName: string, state: 'pending' | 'done' | 'failed'): string {
+  const [done, notDone] = LABELS[toolName] ?? [toolName, `${toolName} failed`];
+  return state === 'pending' ? (PENDING[toolName] ?? 'working…') : state === 'failed' ? notDone : done;
+}
 
 /** read_page's title from the MCP result as it arrives ({content:[{type:'text', text:<JSON>}]}). */
 function readTitle(result: any): unknown {
@@ -83,12 +94,12 @@ function pageLabel(title: string | undefined, slug: string): string {
   return clean || slug.replace(/-/g, ' ');
 }
 
-export function ToolStatusChip({ toolName, args, result, isError }: any) {
-  // Two shapes of failure: a tool that threw reaches here as the isError prop with `{ error }` as
-  // its result (runtimeAdapter.ts), an MCP error as a result carrying isError. Either one must
-  // never render as success — least of all as a link to the page it failed to touch.
-  const failed = isError === true || (result && typeof result === 'object' && (result as any).isError === true);
-  const [done, notDone] = LABELS[toolName] ?? [toolName, `${toolName} failed`];
+/** `plain` drops the leading ✗ on a failure: inside the activity timeline the row's own marker
+ *  carries the failure, and a second glyph would say it twice. */
+export function ToolStatusChip({ toolName, args, result, isError, plain }: any) {
+  // Every shape of failure (see toolFailure) must never render as success — least of all as a
+  // link to the page it failed to touch.
+  const { failed } = toolFailure(result, isError);
   const slug = typeof args?.slug === 'string' && args.slug ? args.slug : null;
   const verb = PAGE_VERBS[toolName];
   const carried = carriedTitle(args, result);
@@ -97,7 +108,7 @@ export function ToolStatusChip({ toolName, args, result, isError }: any) {
   // into a finished one on the next render.
   const graphTitle = usePageTitle(verb && slug && !carried ? slug : null);
   if (result === undefined && !failed) {
-    return <span className="tool-note" title={toolName}>{PENDING[toolName] ?? 'working…'}</span>;
+    return <span className="tool-note" title={toolName}>{toolLabel(toolName, 'pending')}</span>;
   }
   if (!failed && verb && slug) {
     return (
@@ -112,7 +123,7 @@ export function ToolStatusChip({ toolName, args, result, isError }: any) {
   // Deliberately typographic, not a pill — reads as quiet marginalia, not UI chrome.
   return (
     <span className={`tool-note${failed ? ' failed' : ''}`} title={toolName}>
-      {failed ? `✗ ${notDone}` : done}
+      {failed ? `${plain ? '' : '✗ '}${toolLabel(toolName, 'failed')}` : toolLabel(toolName, 'done')}
     </span>
   );
 }

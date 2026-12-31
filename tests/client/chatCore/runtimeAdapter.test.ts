@@ -34,6 +34,22 @@ describe('uiMessageToThreadMessage', () => {
     });
   });
 
+  it('keeps a thinking block with blank display text as a data part, since assistant-ui drops blank reasoning', () => {
+    const message: UIMessage = {
+      id: 'a1', role: 'assistant',
+      parts: [
+        { type: 'reasoning', state: 'done', text: '', providerMetadata: { signature: 'sig_1' } },
+        { type: 'reasoning', state: 'done', text: '  \n' },
+        { type: 'text', state: 'done', text: 'Try this.' },
+      ],
+    };
+    expect(uiMessageToThreadMessage(message).content).toEqual([
+      { type: 'data', name: 'thought', data: null },
+      { type: 'data', name: 'thought', data: null },
+      { type: 'text', text: 'Try this.' },
+    ]);
+  });
+
   it('maps reasoning parts to assistant-ui reasoning content, leaving providerMetadata behind', () => {
     const message: UIMessage = {
       id: 'a1', role: 'assistant',
