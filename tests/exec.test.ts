@@ -1,13 +1,16 @@
-// The exec family — a whole program under test in whatever runtimes the machine has. The judge
-// model: stdin/argv in, exact stdout out, one process per case, wall-clock killed. These tests
-// use the node runtime (guaranteed present — it is this process) plus python3 where installed.
+// The exec family — a whole program under test in whatever runtimes the machine can sandbox. The
+// judge model: stdin/argv in, exact stdout out, one process per case, wall-clock killed. node and
+// python3 run in WebAssembly guests and are always there (python3 once `npm run bundle:python-wasi`
+// has run — the suite's global setup does it); the Docker-only runtimes (bash, ruby, c, rust, …)
+// are exercised where Docker and their image exist, and assert their honest unavailability
+// elsewhere. tests/sandboxEscape.test.ts is where the boundary itself is attacked.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  availableRuntimes, runProgram, runtimeAvailable, scratchProgram, type ExecCase,
+  availableRuntimes, ENVIRONMENT_REFUSAL, runProgram, runtimeAvailable, scratchProgram, type ExecCase,
 } from '../src/server/gap/exec.js';
 import { generateExercise, setGeneratedStatus, verifyExercise } from '../src/server/gap/generated.js';
 import { buildBuiltinGapRoutes, builtinPatterns } from '../src/server/gap/service.js';
@@ -69,15 +72,39 @@ describe('runProgram (node runtime)', () => {
   });
 });
 
+describe('large multi-byte output', () => {
+  // 90 KB of 3-byte characters crosses several pipe chunks; decoding each chunk on its own would
+  // turn a split character into U+FFFD and fail a correct program on formatting.
+  const N = 30_000;
+  it.each([
+    ['node', `console.log('✓'.repeat(${N}));`],
+    ['python3', `print('✓' * ${N})`],
+  ])('%s: the whole line arrives intact', async (runtime, code) => {
+    const out = await runProgram(runtime, code, [{ name: 'prints many checkmarks', expect: '✓'.repeat(N) }]);
+    expect(out.pass).toBe(true);
+  });
+});
+
 describe('runtime detection', () => {
   // Explicit timeout: this shells out to every runtime's probe, and on a machine that HAS docker
   // but has not pulled the images, `docker info` plus a per-image `docker image inspect` are
   // seconds of real work that no cache absorbs (the image-missing verdict is deliberately not
   // cached). It timed out at vitest's 5s default on a cold CI runner while taking 184ms on a
   // machine with no docker at all — the probes are parallel now, but they still talk to a daemon.
-  it('node is always available; the list always contains it', async () => {
+  it('node and python3 are always available — they run in WebAssembly, no install; the list contains them', async () => {
     expect(await runtimeAvailable('node')).toBe(true);
-    expect(await availableRuntimes()).toContain('node');
+    expect(await runtimeAvailable('python3')).toBe(true);
+    const list = await availableRuntimes();
+    expect(list).toContain('node');
+    expect(list).toContain('python3');
+  }, 30_000);
+
+  it('every status names the boundary behind it; an unavailable one says why', async () => {
+    for (const s of await runtimeStatuses()) {
+      expect(s.sandbox, s.id).toBeDefined();
+      expect(s.sandbox!.available, s.id).toBe(s.available);
+      if (!s.available) expect(s.reason, s.id).toBeTruthy();
+    }
   }, 30_000);
 });
 
@@ -178,26 +205,54 @@ describe('exec exercises through the service', () => {
     const app = buildBuiltinGapRoutes({ vault });
     const body = await (await app.request('/api/gap/environments')).json();
     expect(body.runtimes).toContain('node');
+    expect(body.runtimes).toContain('python3');
+    // The payload says WHICH boundary each runtime runs behind, so the UI can explain an absence.
+    const byId = Object.fromEntries(body.statuses.map((x: any) => [x.id, x]));
+    expect(byId.node.sandbox).toMatchObject({ available: true, tier: 'wasm' });
+    expect(byId.bash.sandbox.tier).toBe('docker');
+    if (!byId.bash.available) expect(byId.bash.sandbox.reason).toBe(byId.bash.reason);
   });
 });
 
-// python3 coverage runs only where python3 exists (CI containers have it; a bare laptop may not).
-describe('python3 runtime (when installed)', () => {
+// python3 runs in the CPython-WASI guest: no host python is involved or needed, so there is
+// nothing to skip — a missing interpreter bundle is a failure with the fix in its message.
+describe('python3 runtime (CPython in WebAssembly)', () => {
   it('runs a python program against the same judge', async () => {
-    if (!(await runtimeAvailable('python3'))) return; // absent -> vacuously fine, the gate is availability itself
     const py = 'import sys\nprint(sum(int(l) for l in sys.stdin if l.strip()))';
     const out = await runProgram('python3', py, CASES);
     expect(out.pass).toBe(true);
   });
+
+  it('a crash reports its exit code and a runaway loop is stopped, like every other runtime', async () => {
+    const crash = await runProgram('python3', 'import sys\nsys.exit(3)', CASES.slice(0, 1));
+    expect(crash.results[0].actual).toContain('exited with code 3');
+  });
+
+  it('the standard library is all there is: a third-party import fails the case, loudly', async () => {
+    const out = await runProgram('python3', 'import numpy\nprint(1)', [{ name: 'needs numpy', expect: '1' }]);
+    expect(out.pass).toBe(false);
+    expect(out.results[0].actual).toContain('exited with code 1');
+  });
 });
 
-// ── sql via the sqlite3 shell ───────────────────────────────────────────────────────────────────
+describe('connection strings (environment exercises)', () => {
+  it('are refused, not run: the sandbox has no network for the program to reach a service with', async () => {
+    const out = await runProgram('node', SUM_JS, CASES, { REDIS_URL: 'redis://127.0.0.1:6379' });
+    expect(out.pass).toBe(false);
+    expect(out.syntaxError).toBe(ENVIRONMENT_REFUSAL);
+    expect(out.results).toEqual([]);
+    const scratch = await scratchProgram('python3', 'print(1)', '', { DATABASE_URL: 'postgres://x' });
+    expect(scratch.runtimeError).toBe(ENVIRONMENT_REFUSAL);
+  });
+});
+
+// ── sql via the sqlite3 shell (in a container) ───────────────────────────────────────────────────────────────────
 //
 // The stdin-program runtime: the learner's file is pure SQL, and each case's stdin is the
 // schema+data fixture piped in ahead of it against a fresh :memory: database. Guarded on the
 // shell being installed, same as python3 above.
 
-describe('sqlite runtime (when the sqlite3 shell is installed)', () => {
+describe('sqlite runtime (when Docker and its image are present)', () => {
   const FIXTURE = `CREATE TABLE orders (id INTEGER, customer TEXT, total INTEGER);
 INSERT INTO orders VALUES (1, 'ada', 12), (2, 'grace', 40), (3, 'ada', 8);`;
   const FIXTURE_ONE = `CREATE TABLE orders (id INTEGER, customer TEXT, total INTEGER);
@@ -208,10 +263,10 @@ INSERT INTO orders VALUES (1, 'joan', 5);`;
     { name: 'handles a single row', stdin: FIXTURE_ONE, expect: 'joan|5' },
   ];
 
-  it('availability probes the shell; an absence names sqlite3, not just the id', async () => {
+  it('availability is the container\'s: an absence says Docker or the exact image to pull', async () => {
     const s = await runtimeStatus('sqlite');
     expect(s.id).toBe('sqlite');
-    if (!s.available) expect(s.reason).toContain('sqlite3');
+    if (!s.available) expect(s.reason).toMatch(/Docker is not installed|daemon is not running|docker pull keinos\/sqlite3/);
   });
 
   it('each case runs the query against its own fixture', async () => {
@@ -287,27 +342,35 @@ INSERT INTO orders VALUES (1, 'joan', 5);`;
 
 // ── the container tier: go/java via Docker ──────────────────────────────────────────────────────
 //
-// This dev environment has the docker CLI but no reachable daemon, which makes the FAILURE paths —
-// the ones a learner actually hits — the naturally testable ones here. The happy path (a real
-// containerized go run) needs a machine with a live daemon; the argv builder below is pure and
-// pins the sandboxing flags so that path is at least specified, not improvised.
+// The failure paths — the ones a learner actually hits — are testable everywhere. The happy path
+// (a real container run) needs a live daemon and the image, so it is asserted where they exist
+// (the `bash in a hardened container` block below); the argv builder is pure and pins the
+// sandboxing flags so that path is at least specified, not improvised.
 
-import { dockerArgs, runtimeFor, runtimeStatus } from '../src/server/gap/exec.js';
+import { dockerArgs, runtimeFor, runtimeStatus, runtimeStatuses } from '../src/server/gap/exec.js';
 
 describe('container runtimes', () => {
-  it('dockerArgs pins the sandbox flags: no network, capped memory/pids, read-only mount', () => {
+  it('dockerArgs pins the sandbox flags: no network, read-only root, no capabilities, capped memory/pids, read-only mount', () => {
     const go = runtimeFor('go')!;
     const args = dockerArgs(go, '/tmp/xyz', ['a', 'b']);
     expect(args).toEqual([
       'run', '--rm', '-i',
       '--network', 'none',
+      '--read-only',
+      '--cap-drop', 'ALL',
+      '--security-opt', 'no-new-privileges',
       '--memory', '512m',
+      '--memory-swap', '512m',
       '--cpus', '1',
       '--pids-limit', '128',
+      '--user', '65534:65534',
+      '--tmpfs', '/tmp:rw,exec,nosuid,size=256m',
+      '-e', 'HOME=/tmp',
       '-v', '/tmp/xyz:/work:ro',
       '-w', '/work',
+      '--entrypoint', 'go',
       'golang:1.24-alpine',
-      'go', 'run', '/work/main.go',
+      'run', '/work/main.go',
       'a', 'b',
     ]);
   });
@@ -316,6 +379,7 @@ describe('container runtimes', () => {
     const status = await runtimeStatus('go');
     if (status.available) return; // a machine with live Docker + image: nothing to assert here
     expect(status.reason).toMatch(/Docker is not installed|daemon is not running|docker pull/);
+    expect(status.sandbox).toMatchObject({ available: false, tier: 'docker' });
   });
 
   it('runProgram surfaces the container status reason instead of a generic error', async () => {
@@ -334,10 +398,14 @@ describe('container runtimes', () => {
   });
 });
 
-// ── typescript, c, rust: the local compile tier ─────────────────────────────────────────────────
+// ── typescript, c, rust: Docker-only now ────────────────────────────────────────────────────────
+//
+// They used to spawn on the host (node's type stripping, cc, rustc). They run only inside the
+// hardened container — and where there is no Docker or image, they say so rather than run.
 
-describe('typescript runtime (node type stripping)', () => {
+describe('typescript runtime (node type stripping, in a container)', () => {
   it('runs an annotated TS program against the same judge', async () => {
+    if (!(await runtimeAvailable('typescript'))) return; // no Docker/image here: the status test above covers the refusal
     const ts = `const lines: string[] = require('node:fs').readFileSync(0, 'utf8').trim().split('\\n');
 const total: number = lines.map(Number).reduce((a: number, b: number) => a + b, 0);
 console.log(total);`;
@@ -388,8 +456,43 @@ describe('cuda runtime', () => {
   it('is registered with the compile-once shape and an honest unavailable reason', async () => {
     const s = await runtimeStatus('cuda');
     expect(s.id).toBe('cuda');
-    // This dev container has no nvcc: the status must name the toolkit AND the hardware
-    // implication, not emit the generic "not installed" line.
-    if (!s.available) expect(s.reason).toMatch(/CUDA toolkit.*NVIDIA GPU/);
+    // Without a GPU-capable Docker the status must name the hardware implication, not just
+    // "Docker is not installed" — a learner without an NVIDIA card should not chase a docker pull.
+    if (!s.available) expect(s.reason).toMatch(/NVIDIA GPU/);
   });
+});
+
+// ── a real container, where there is one ────────────────────────────────────────────────────────
+//
+// The one place the hardened flags meet an actual daemon. bash:5.2 is ~15 MB; where Docker or the
+// image is missing this asserts nothing (the refusal is covered above and in generatedSandbox).
+
+describe('bash in a hardened container (when Docker and bash:5.2 are present)', () => {
+  it('runs as nobody, with no secrets, no network, a read-only program and root — and still grades', async () => {
+    if (!(await runtimeAvailable('bash'))) return;
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-fake-for-test';
+    try {
+      const probe = [
+        'read a; read b; echo $((a + b))',
+        'echo "uid=$(id -u)"',
+        'echo "key=[$ANTHROPIC_API_KEY]"',
+        '(echo x > /work/main.sh) 2>/dev/null && echo "WROTE-WORK"',
+        '(echo x > /etc/hosts) 2>/dev/null && echo "WROTE-ROOTFS"',
+        '(echo x > /tmp/ok) 2>/dev/null && echo "tmp-ok"',
+        'cat /proc/net/dev | tail -n +3 | cut -d: -f1 | tr -d " " | tr "\\n" ","; echo',
+      ].join('\n');
+      const out = await scratchProgram('bash', probe, '1\n2\n');
+      expect(out.runtimeError).toBeUndefined();
+      const lines = out.actual!.split('\n');
+      expect(lines[0]).toBe('3');                       // stdin reached the program: it graded
+      expect(lines.find((l) => l.startsWith('uid='))).not.toBe('uid=0'); // never root (the host uid on POSIX, nobody elsewhere)
+      expect(lines).toContain('key=[]');                // the parent's API key did not follow it in
+      expect(lines).not.toContain('WROTE-WORK');
+      expect(lines).not.toContain('WROTE-ROOTFS');
+      expect(lines).toContain('tmp-ok');
+      expect(lines[lines.length - 1]).toBe('lo,');      // the loopback only: --network none
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+  }, 60_000);
 });

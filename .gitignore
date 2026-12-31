@@ -27,3 +27,7 @@ tests/e2e/.tmp-fake-audio.wav
 tests/e2e/.tmp-vault-rails/
 dist-chat/
 tests/e2e/.tmp-vault-chat/
+# CPython-for-WASI (python.wasm + stdlib zip, ~40 MB), fetched and SHA-256-checked by
+# scripts/bundle-python-wasi.mjs; never committed. (Also covered by vendor/ above — listed so the
+# location is greppable.)
+vendor/python-wasi/

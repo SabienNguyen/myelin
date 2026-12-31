@@ -15,7 +15,8 @@
     "build": "vite build",
     "start": "tsx src/server/index.ts",
     "e2e": "playwright test",
-    "build:server": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs",
+    "build:server": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs && node scripts/bundle-python-wasi.mjs",
+    "bundle:python-wasi": "node scripts/bundle-python-wasi.mjs",
     "build:all": "npm run build && npm run build:server",
     "bundle:engram": "node scripts/bundle-engram.mjs",
     "weak:model": "node scripts/weak-model-server.mjs",
@@ -99,6 +100,7 @@
     "files": [
       "dist/**",
       "dist-server/**",
+      "vendor/python-wasi/**",
       "electron/**",
       "package.json"
     ],
@@ -129,7 +131,11 @@
     },
     "publish": null,
     "asarUnpack": [
-      "**/*.md"
+      "**/*.md",
+      "vendor/python-wasi/**",
+      "node_modules/quickjs-emscripten-core/**",
+      "node_modules/@jitl/**",
+      "node_modules/@bjorn3/**"
     ],
     "afterPack": "electron/afterPack.mjs",
     "afterSign": "electron/notarize.mjs"

@@ -54,6 +54,28 @@ describe('desktop build configuration', () => {
     expect(pkg.scripts['build:server']).toMatch(/copy-server-assets/);
   });
 
+  it('ships the WebAssembly sandbox from OUTSIDE the asar, because its permission-restricted child cannot read through it', () => {
+    // The sandbox host runs as `electron --permission --allow-fs-read=<dirs>` with ELECTRON_RUN_AS_NODE.
+    // That child reads the quickjs engine, the WASI shim and the 40 MB python.wasm as plain files, so
+    // they must exist under app.asar.unpacked (assets.ts redirects there) — and they must be in
+    // `files` at all, or the packaged app has a sandbox that reports itself unavailable.
+    expect(pkg.build.files).toContain('vendor/python-wasi/**');
+    for (const unpacked of ['vendor/python-wasi/**', 'node_modules/quickjs-emscripten-core/**', 'node_modules/@jitl/**', 'node_modules/@bjorn3/**']) {
+      expect(pkg.build.asarUnpack, unpacked).toContain(unpacked);
+    }
+    for (const dep of ['quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-sync', '@bjorn3/browser_wasi_shim']) {
+      expect(pkg.dependencies[dep], dep).toMatch(/^\d+\.\d+\.\d+$/); // pinned exactly: it executes untrusted code
+    }
+  });
+
+  it('fetches the Python interpreter as part of the server build, so `dist` cannot ship without it', () => {
+    expect(pkg.scripts['build:server']).toMatch(/bundle-python-wasi/);
+    expect(pkg.scripts['bundle:python-wasi']).toBeDefined();
+    expect(pkg.scripts.dist).toMatch(/build:all/); // build:all -> build:server -> the bundle step
+    const ignore = readFileSync(join(root, '.gitignore'), 'utf8');
+    expect(ignore).toMatch(/^vendor\/python-wasi\/$/m); // ~40 MB, fetched and hash-checked, never committed
+  });
+
   it('assembles the two repos before packaging', () => {
     expect(pkg.scripts.dist).toMatch(/bundle:engram/);
     expect(pkg.scripts.dist).toMatch(/build:all/);
@@ -74,7 +96,7 @@ describe('blocks the tutor is allowed to use', () => {
     // History, briefly: this test used to assert the OPPOSITE — code_exercise withheld when no
     // the-gap sidecar was configured, because a tool whose backend cannot exist is not a tool.
     // The backend now always exists: src/server/gap/ serves the ladder and runs code in a
-    // killable child process, in this very server. The withholding gate would only ever be
+    // sandboxed child process, in this very server. The withholding gate would only ever be
     // reintroduced deliberately, and this test is here to make that a decision, not an accident.
     const { availableBlocks } = await import('../src/server/session.js');
     const blocks = availableBlocks();
