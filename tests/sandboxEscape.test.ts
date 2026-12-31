@@ -121,7 +121,10 @@ describe('JavaScript guest — limits (a hang or a crash is a graded failure, ne
 
   it('an allocation bomb hits the 64 MiB guest cap: "out of memory", reported per case', async () => {
     const out = await runInChild({ kind: 'suite', family: 'function', entryPoint: 'f',
-      code: 'function f() { const a = []; while (true) a.push(new Array(1e6).fill(1)); }',
+      // ArrayBuffers, not `new Array(1e6).fill(1)`: filling is interpreted work, and on a slow CI
+      // runner it ran into the 6s host kill before reaching the cap, so the case never got its
+      // own "out of memory". An 8 MB buffer per push reaches 64 MiB in about eight allocations.
+      code: 'function f() { const a = []; while (true) a.push(new ArrayBuffer(8e6)); }',
       cases: [{ name: 'bomb', args: [], expect: 1 }] });
     expect(out.pass).toBe(false);
     expect(out.results[0].actual).toMatch(/out of memory/);
