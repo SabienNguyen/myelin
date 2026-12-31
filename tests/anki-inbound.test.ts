@@ -11,6 +11,7 @@ import { syncInbound, recentLapses } from '../src/server/anki/inbound.js';
 import { Engram } from '../src/server/mcp.js';
 import type { HarnessConfig } from '../src/server/config.js';
 import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
+import { seedPracticing } from './seedStanding.js';
 
 
 // Scripted AnkiConnect fixture: `reviews` is mutated between phases of the test to simulate
@@ -73,9 +74,9 @@ describe('syncInbound', () => {
       2001: { slug: 'derivatives', hash: 'h1' },
       3001: { slug: 'chain-rule', hash: 'h2' },
     });
-    // Seed derivatives to 'practicing' via two real record_evidence calls.
-    await lw.call('record_evidence', { student: 'kid1', slug: 'derivatives', kind: 'explained-correctly', note: 'seed 1' });
-    await lw.call('record_evidence', { student: 'kid1', slug: 'derivatives', kind: 'applied-correctly', note: 'seed 2' });
+    // Seed derivatives to 'practicing' on disk: two same-day record_evidence calls would now stop at
+    // 'exposed' (one rung per UTC day).
+    seedPracticing(vault, 'kid1', 'derivatives');
     const before = await lw.call('get_student_state', { student: 'kid1', slug: 'derivatives' });
     expect(before.detail.level).toBe('practicing');
 
