@@ -9,6 +9,7 @@ import {
 } from '@assistant-ui/react';
 import { getToolName, isDataUIPart, isToolUIPart, type UIMessage } from '../../shared/uiMessages.js';
 import { consumeWriteIntent } from '../lib/writeIntent.js';
+import { EMPTY_THOUGHT } from '../lib/workingSteps.js';
 import { ChatStore } from './chatStore.js';
 
 type ThreadMessagePart = Extract<ThreadMessageLike['content'], readonly unknown[]>[number];
@@ -32,8 +33,14 @@ export function uiMessageToThreadMessage(message: UIMessage, error?: string): Th
       content.push({ type: 'text', text: part.text });
     } else if (part.type === 'reasoning') {
       // providerMetadata (the thinking signature) stays behind: it is resubmit plumbing the
-      // renderer must never see. Thread.tsx's Reasoning component decides how much to show.
-      content.push({ type: 'reasoning', text: part.text });
+      // renderer must never see. ActivityTimeline decides how much to show.
+      //
+      // assistant-ui drops a reasoning part whose text is blank, and Claude 5 often returns
+      // thinking with no display text. Dropped, the timeline would miss a step the turn really
+      // took, so a blank block travels as a named data part, which the conversion keeps.
+      content.push(part.text.trim() === ''
+        ? { type: 'data', name: EMPTY_THOUGHT, data: null }
+        : { type: 'reasoning', text: part.text });
     } else if (isToolUIPart(part)) {
       const args = part.input !== null && typeof part.input === 'object' && !Array.isArray(part.input)
         ? part.input : {};
