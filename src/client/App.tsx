@@ -5,17 +5,15 @@ import { Runtime } from './runtime.js';
 import { Thread } from './components/Thread.js';
 import { SidePanel } from './components/SidePanel.js';
 import { TopbarStatus } from './components/TopbarStatus.js';
-import { HistoryMenu } from './components/HistoryMenu.js';
 import { ThemeToggle } from './components/ThemeToggle.js';
 import { FocusRail } from './components/FocusRail.js';
 import { FirstRun } from './components/FirstRun.js';
 import { AddMaterial } from './components/AddMaterial.js';
-import { NotebookCrumb, NotebookView, NotebooksHome } from './components/Notebooks.js';
 import { CommandPalette } from './components/CommandPalette.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { WorkspaceSplitter } from './components/WorkspaceSplitter.js';
 import { panelBus } from './lib/panelBus.js';
-import { parseHash, parseNotebookRoute, serializeHash } from './lib/urlState.js';
+import { STAGE_HASH, upgradedHash } from './lib/urlState.js';
 import {
   DEFAULT_PANEL_FRACTION, MIN_CHAT_WIDTH, MIN_PANEL_WIDTH, useSidePanelLayout,
 } from './lib/sidePanelLayout.js';
@@ -27,27 +25,7 @@ export function App() {
   // system saying so. A study-family command (/study, /review, /quiz, /freeform) makes its mode
   // sticky until the learner ends it from the composer chip or sends /chat; see the design at
   // docs/superpowers/specs/2026-07-31-one-mode-design.html and plans/2026-09-22-chat-first.md.
-  // A study session belongs to the conversation it was started in, so the sticky mode is kept per
-  // thread: a look at another conversation opens that one in chat and leaves this one studying.
-  // A single value reset on every switch ended the session with no sign it had ended.
-  const [modes, setModes] = useState<Record<string, string>>({});
-  const [threadId, setThreadId] = useState(() => parseHash(location.hash).threadId);
-  const mode = modes[threadId] ?? '';
-  const setMode = (next: string) => setModes((prev) => ({ ...prev, [threadId]: next }));
-  // The notebooks screens (#/notebooks, #/notebooks/<id>) replace the chat workspace; null means
-  // a conversation is open. The thread id above is kept while they show, so Back returns to it.
-  const [notebookRoute, setNotebookRoute] = useState(() => parseNotebookRoute(location.hash));
-
-  // A hash route swaps the whole main region with no page load, so nothing tells a screen reader
-  // the screen changed. Empty until the first change: the initial screen came with a page load.
-  const routeKey = notebookRoute ? `nb:${notebookRoute.notebookId ?? ''}` : `t:${threadId}`;
-  const [announcement, setAnnouncement] = useState('');
-  const announcedRoute = useRef(routeKey);
-  useEffect(() => {
-    if (announcedRoute.current === routeKey) return;
-    announcedRoute.current = routeKey;
-    setAnnouncement(notebookRoute ? (notebookRoute.notebookId ? 'notebook opened' : 'notebooks opened') : 'conversation opened');
-  }, [routeKey, notebookRoute]);
+  const [mode, setMode] = useState('');
 
   // Whether the vault has anything real to teach from. This used to pick a MODE (coldStartMode:
   // an empty vault opened in freeform, because teaching modes could not write and a newcomer's
@@ -88,7 +66,7 @@ export function App() {
   // Idempotent on purpose (post-review hardening): a functional updater that bails to the SAME
   // state reference when the value hasn't changed, rather than trusting React's primitive-value
   // bailout alone — defense-in-depth against a StagePortal/CodeExercise subtree that legitimately
-  // remounts (e.g. a fast reload or thread switch racing an unmount) re-emitting the value it
+  // remounts (e.g. a fast reload racing an unmount) re-emitting the value it
   // already holds.
   useEffect(() => panelBus.subscribe((e) => {
     if (e.type === 'focusMode') {
@@ -110,8 +88,7 @@ export function App() {
   // App's first render `<main ref={...}>` below hasn't mounted yet. A `useEffect(..., [])` reading
   // a plain ref would see it null, bail, and never run again — containerWidth stuck at 0 forever,
   // every panel width clamped to MIN_PANEL_WIDTH. A callback ref fires again whenever the element
-  // actually attaches, including when `<main>` remounts on a thread switch (Runtime is keyed by
-  // threadId).
+  // actually attaches.
   const {
     collapsed, width: savedWidth, liveWidth, setCollapsed, setWidth, setLiveWidth,
   } = useSidePanelLayout();
@@ -172,122 +149,87 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [collapsed, focusMode, setCollapsed]);
 
-  // Deep-linking (T27): the URL hash encodes `#/t/<threadId>[/<tab>|/page/<slug>]`. App owns
-  // only the threadId slice — SidePanel owns tab/page and re-parses the hash to preserve this
-  // piece when it writes its own. Thread switches push a new history entry (unlike SidePanel's
-  // tab flips, which replace) so Back returns to the prior conversation.
-  function selectThread(id: string) {
-    setThreadId(id);
-    // pushState below never fires hashchange/popstate, so a pick made from the notebooks screen's
-    // history menu must leave that route by hand — otherwise the URL moves to the conversation
-    // but the notebooks screen stays on screen underneath it.
-    setNotebookRoute(null);
-    const current = parseHash(location.hash);
-    // Stage is named outright: serializeHash leaves it implicit, and the remounted SidePanel's
-    // map-as-home reads an implicit tab as "nothing chosen" and moved a learner on Stage to Graph.
-    const serialized = serializeHash({ ...current, threadId: id });
-    const nextHash = current.tab === 'stage' ? `${serialized}/stage` : serialized;
-    if (nextHash !== location.hash) history.pushState(null, '', nextHash);
-  }
-
+  // Deep-linking (T27): the URL hash encodes `#/<tab>` or `#/page/<slug>`, and SidePanel owns all
+  // of it. App only rewrites a hash an older build wrote (`#/t/<id>/…`, `#/notebooks…`) to the
+  // current grammar, so the address bar stops naming conversations that no longer exist. The
+  // rewrite keeps the tab and page, so it does not matter whether it or SidePanel's own listener
+  // reads the hash first.
   useEffect(() => {
-    const onHashChange = () => {
-      const route = parseNotebookRoute(location.hash);
-      setNotebookRoute(route);
-      if (route) return;
-      const parsed = parseHash(location.hash);
-      setThreadId((prev) => (parsed.threadId !== prev ? parsed.threadId : prev));
+    const upgrade = () => {
+      const next = upgradedHash(location.hash);
+      if (next !== null && next !== location.hash) history.replaceState(null, '', next);
     };
-    window.addEventListener('hashchange', onHashChange);
-    window.addEventListener('popstate', onHashChange);
+    upgrade();
+    window.addEventListener('hashchange', upgrade);
+    window.addEventListener('popstate', upgrade);
     return () => {
-      window.removeEventListener('hashchange', onHashChange);
-      window.removeEventListener('popstate', onHashChange);
+      window.removeEventListener('hashchange', upgrade);
+      window.removeEventListener('popstate', upgrade);
     };
   }, []);
 
   const appClass = ['app', focusMode && 'focus-mode', focusMode && peek && 'peek'].filter(Boolean).join(' ');
 
-  // The wordmark returns to the Stage of the conversation App still holds under the notebooks
-  // screens. Stage is named outright for the same reason selectThread names it.
+  // The wordmark returns to the Stage, named outright: an implicit Stage reads as "nothing chosen"
+  // to SidePanel's map-as-home, which would move a learner on Stage to the Graph.
   const brand = (
     <h1>
-      <a
-        href={`${serializeHash({ threadId, tab: 'stage', pageSlug: null })}/stage`}
-        aria-label="Myelin — back to your conversation"
-      >
+      <a href={STAGE_HASH} aria-label="Myelin — back to your conversation">
         <BookOpenText size={20} weight="duotone" aria-hidden="true" /> <span className="brand-word">Myelin</span>
       </a>
     </h1>
   );
 
-  // The topbar sits OUTSIDE <Runtime key={threadId}>: inside it, every thread switch remounted
-  // the header (focus dropped to <body> mid-HistoryMenu) and a failed thread load left only an
-  // error line with no history menu to leave by.
+  // The topbar sits OUTSIDE <Runtime>: a failed thread load leaves only an error line there, and
+  // the topbar is still the way to add material or open the palette.
   return (
     <ErrorBoundary
       label="the app"
-      // App's own route state lives above the boundary, so following the link re-renders it with
-      // a new resetKey and the broken screen is dropped.
-      resetKey={routeKey}
       fallback={(
         <main className="app-crash" role="alert">
-          <p>something on this screen failed — reload, or <a href="#/notebooks">go to your notebooks</a></p>
+          <p>something on this screen failed — reload to try again</p>
         </main>
       )}
     >
       {/* Setup gate first: with no API key there is no tutor, so a Runtime that cannot answer must
           not mount and invite a question. Renders `children` untouched once the key is in place. */}
       <FirstRun>
-        <div className={notebookRoute ? 'app' : appClass}>
-          <p className="visually-hidden" role="status">{announcement}</p>
+        <div className={appClass}>
           <header className="topbar">
             {brand}
-            {!notebookRoute && <NotebookCrumb threadId={threadId} />}
-            <CommandPalette threadId={threadId} />
-            <HistoryMenu activeId={threadId} onSelect={selectThread} />
+            <CommandPalette />
             <ThemeToggle />
             <TopbarStatus />
             {/* THE add entry point — one control for every kind of material (file, git URL, local
                 folder). Not one button per artifact; AddMaterial routes by what it was given. */}
-            <AddMaterial threadId={threadId} />
+            <AddMaterial />
           </header>
-          {notebookRoute ? (
-            <main className="notebooks-main">
-              {notebookRoute.notebookId
-                // Keyed: notebook A's state (a load in flight, an open delete confirmation) must
-                // never carry over to notebook B.
-                ? <NotebookView key={notebookRoute.notebookId} id={notebookRoute.notebookId} />
-                : <NotebooksHome />}
+          {/* onSetMode: a /study-family command makes its mode sticky here (and /chat clears it)
+              — the server only overrides the one turn the command rides; persistence is this
+              state's job. */}
+          <Runtime mode={mode} emptyVault={emptyVault} onSetMode={setMode}>
+            <main className={workspaceClass} style={workspaceStyle} ref={workspaceRef}>
+              <div className="thread-column">
+                <FocusRail peek={peek} onTogglePeek={() => setPeek((p) => !p)} />
+                <Thread mode={mode} onModeChange={setMode} />
+              </div>
+              {/* Not shown during focus mode — the exercise needs the panel at its normal width,
+                  not a user-resizable one, and there is nothing left to collapse. */}
+              {!focusMode && (
+                <WorkspaceSplitter
+                  panelId="side-panel"
+                  width={sidePanelWidth}
+                  min={MIN_PANEL_WIDTH}
+                  max={maxPanelWidth}
+                  onWidthChange={setLiveWidth}
+                  onWidthCommit={setWidth}
+                  onCollapse={() => { setLiveWidth(null); setCollapsed(true); }}
+                  onResetDefault={() => setWidth(null)}
+                />
+              )}
+              <SidePanel collapsed={sidePanelCollapsed} onCollapsedChange={handleSidePanelCollapsedChange} />
             </main>
-          ) : (
-            // onSetMode: a /study-family command makes its mode sticky here (and /chat clears it)
-            // — the server only overrides the one turn the command rides; persistence is this
-            // state's job.
-            <Runtime key={threadId} mode={mode} emptyVault={emptyVault} threadId={threadId} onSetMode={setMode}>
-              <main className={workspaceClass} style={workspaceStyle} ref={workspaceRef}>
-                <div className="thread-column">
-                  <FocusRail peek={peek} onTogglePeek={() => setPeek((p) => !p)} />
-                  <Thread mode={mode} onModeChange={setMode} threadId={threadId} />
-                </div>
-                {/* Not shown during focus mode — the exercise needs the panel at its normal width,
-                    not a user-resizable one, and there is nothing left to collapse. */}
-                {!focusMode && (
-                  <WorkspaceSplitter
-                    panelId="side-panel"
-                    width={sidePanelWidth}
-                    min={MIN_PANEL_WIDTH}
-                    max={maxPanelWidth}
-                    onWidthChange={setLiveWidth}
-                    onWidthCommit={setWidth}
-                    onCollapse={() => { setLiveWidth(null); setCollapsed(true); }}
-                    onResetDefault={() => setWidth(null)}
-                  />
-                )}
-                <SidePanel collapsed={sidePanelCollapsed} onCollapsedChange={handleSidePanelCollapsedChange} />
-              </main>
-            </Runtime>
-          )}
+          </Runtime>
         </div>
       </FirstRun>
     </ErrorBoundary>
