@@ -51,6 +51,27 @@ describe('ToolStatusChip', () => {
     expect(container.querySelector('.tool-note.failed')).toBeTruthy();
   });
 
+  it('reports a call that returned a plain { error } result as failed, not as a read page', () => {
+    const { container } = render(
+      <ToolStatusChip toolName="read_url" result={{ error: 'fetch failed: HTTP 404' }} />,
+    );
+    expect(container.textContent).toBe('✗ could not read the page');
+    expect(container.querySelector('.tool-note.failed')).toBeTruthy();
+  });
+
+  it('drops the leading ✗ in the timeline (plain), keeping the failure wording and class', () => {
+    const { container } = render(
+      <ToolStatusChip toolName="web_search" isError result={{ error: 'boom' }} plain />,
+    );
+    expect(container.textContent).toBe('web search failed');
+    expect(container.querySelector('.tool-note.failed')).toBeTruthy();
+  });
+
+  it('says what a running call is doing until its result arrives', () => {
+    const { container } = render(<ToolStatusChip toolName="web_search" />);
+    expect(container.textContent).toBe('searching the web…');
+  });
+
   it('labels create_path — a cold-start sitting watched it leak as raw "CREATE_PATH"', () => {
     const { container } = render(<ToolStatusChip toolName="create_path" result={{ ok: true }} />);
     expect(container.textContent).toBe('created a path');

@@ -6,11 +6,9 @@ import { getToolName, isToolUIPart, type FileUIPart, type UIMessage } from '../.
 import { turnFailed } from '../../shared/uiMessageReducer.js';
 import { useChatStore } from '../chatCore/index.js';
 import { askAside } from '../lib/api.js';
-import { AsidePart } from './AsidePart.js';
+import { AssistantParts } from './ActivityTimeline.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { CommandEditor, type CommandEditorHandle } from './CommandEditor.js';
-import { MarkdownText } from './MarkdownText.js';
-import { ToolStatusChip } from './ToolStatusChip.js';
 import { panelBus } from '../lib/panelBus.js';
 import { loadDraft, saveDraft } from '../lib/composerDraft.js';
 import type { JSONContent } from '@tiptap/core';
@@ -68,19 +66,6 @@ function UserMessage() {
     </MessagePrimitive.Root>
   );
 }
-/** Thinking output, collapsed by default: available to the curious, never pushed at the learner.
- * Providers that omit thinking content stream the block with empty text — render nothing then,
- * rather than a summary line that expands to a blank. */
-function ReasoningPart({ text }: { text: string }) {
-  if (!text) return null;
-  return (
-    <details className="reasoning-part">
-      <summary>thinking</summary>
-      <p>{text}</p>
-    </details>
-  );
-}
-
 /** Selection cap for an aside quote — same rationale and number as SourceReader's MAX_PASSAGE:
  *  a "passage" is a sentence or two, not the whole message. */
 const MAX_ASIDE_QUOTE = 600;
@@ -251,12 +236,7 @@ function AssistantMessage() {
             this message, not the whole app: an uncaught render error unmounts the root, and the
             hash reopens the same thread on reload. */}
         <ErrorBoundary label={`message ${messageId}`} fallback={<p className="part-error">this part could not be shown</p>}>
-          <MessagePrimitive.Parts components={{
-            Text: MarkdownText,
-            Reasoning: ReasoningPart,
-            tools: { Fallback: ToolStatusChip }, // MCP tools → quiet status chip, not JSON
-            data: { by_name: { aside: AsidePart } },
-          }} />
+          <AssistantParts />
         </ErrorBoundary>
       </AsideAsk>
       <MessagePrimitive.Error>
