@@ -1,5 +1,5 @@
 import {
-  memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+  memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type Dispatch, type KeyboardEvent, type SetStateAction,
 } from 'react';
 import { useThreadRuntime } from '@assistant-ui/react';
@@ -12,8 +12,6 @@ import type Sigma from 'sigma';
 import type { MouseCoords, SigmaNodeEventPayload, TouchCoords } from 'sigma/types';
 import { WarningIcon as Warning } from '@phosphor-icons/react';
 import { MultiDirectedGraph as Graph } from 'graphology';
-import { ChatStoreContext } from '../chatCore/index.js';
-import { pagesTouched } from '../../shared/topics.js';
 import { getGraph } from '../lib/api.js';
 import { LEVEL_LABEL, type MasteryLevel } from '../lib/mastery.js';
 import { useRovingKeys, useTablistKeys } from '../lib/tablist.js';
@@ -21,7 +19,6 @@ import { graphMeta, type GraphNodeMeta, type LaidOutEdge } from '../lib/graphLay
 import { panelBus } from '../lib/panelBus.js';
 import { onSchemeChange } from '../lib/theme.js';
 import { parseHash } from '../lib/urlState.js';
-import { useConversationNotebook } from './Notebooks.js';
 import {
   densityScale, resolveGraphColors, syncGraph, type MasteryGraph, type GraphColors,
 } from '../graph/buildGraph.js';
@@ -83,19 +80,6 @@ function prefersReducedMotion(): boolean {
 // At or below this many pages the canvas keeps its 260px cap and the topic list takes the room (see
 // .graph-panel.is-sparse in styles.css): a tall canvas around one or two dots is empty space.
 const SPARSE_NODES = 3;
-
-/** The notebook scope: only the pages a notebook covers, and only the links between them — the
- *  map of one subject, the way the notebook's own topic list is its outline. Pure. */
-export function notebookSubgraph<N extends ContextualNode>(
-  nodes: N[], edges: LaidOutEdge[], slugs: readonly string[],
-): Subgraph<N> {
-  const inScope = new Set(slugs);
-  return {
-    nodes: nodes.filter((n) => inScope.has(n.slug)),
-    edges: edges.filter((e) => inScope.has(e.src) && inScope.has(e.dst)),
-    seedSlug: null, seedInferred: false, hops: 0, truncated: false,
-  };
-}
 
 // Membership (this BFS) only ever reads `slug` (for graph structure, via `edges`) and `daysLeft`
 // (for the decay-inference fallback below) — never color/degree/etc. Keeping contextualSubgraph
@@ -279,9 +263,7 @@ const TopicList = memo(function TopicList({
   );
 });
 
-type Scope = 'contextual' | 'notebook' | 'full';
-
-const noSubscribe = () => () => {};
+type Scope = 'contextual' | 'full';
 
 // Least to most learned, the way the node fills read.
 const LEGEND_LEVELS: readonly MasteryLevel[] = ['unseen', 'exposed', 'practicing', 'mastered'];
@@ -308,24 +290,6 @@ export function GraphPanel({ visible = true }: { visible?: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   // null until the learner picks a scope; see `mode` below for what shows until then.
   const [chosenMode, setChosenMode] = useState<Scope | null>(null);
-  // The open conversation's notebook, when it has one: offers a third scope between one topic's
-  // neighbourhood and the whole vault. GraphPanel remounts with each conversation (Runtime is
-  // keyed by thread), so reading the hash once is enough.
-  const notebook = useConversationNotebook(parseHash(location.hash).threadId);
-  // The notebook's topics are read once, when the conversation opens. A page this conversation
-  // writes afterwards is in the notebook too, so it joins from the conversation's own tool calls
-  // instead of waiting for a remount. A joined string, so the store's per-token updates re-render
-  // only when the set of pages changes.
-  const chatStore = useContext(ChatStoreContext);
-  const touchedKey = useSyncExternalStore(chatStore?.subscribe ?? noSubscribe, () => {
-    const state = chatStore?.getState();
-    return state ? pagesTouched(state.messages).join('\n') : '';
-  });
-  const notebookSlugs = useMemo(() => {
-    if (!notebook || !Array.isArray(notebook.topics)) return null;
-    const touched = touchedKey ? touchedKey.split('\n') : [];
-    return [...new Set([...notebook.topics.map((t) => t.slug), ...touched])];
-  }, [notebook, touchedKey]);
   // The "currently open page" context signal. Seeded once from the URL (covers a deep link
   // straight into a page, landed on before this component ever sees a panelBus event — GraphPanel
   // is mounted for the whole app lifetime, just CSS-hidden while another tab is active, per
@@ -825,22 +789,8 @@ export function GraphPanel({ visible = true }: { visible?: boolean }) {
     () => ({ nodes: meta.nodes, edges: meta.edges, seedSlug: null, seedInferred: false, hops: 0, truncated: false }),
     [meta],
   );
-  const notebookSub = useMemo(
-    () => (notebookSlugs ? notebookSubgraph(meta.nodes, meta.edges, notebookSlugs) : null),
-    [meta, notebookSlugs],
-  );
-  // Offered only with a page in the graph: a notebook whose only topic is an untouched stub (which
-  // /api/graph hides), or a page newer than the graph cache, is an empty scope, and an empty scope
-  // read as an empty vault and hid the other scope tabs.
-  const notebookOffered = notebookSub != null && notebookSub.nodes.length > 0;
-  // Until the learner picks a scope, a notebook conversation with no page open shows its notebook:
-  // the contextual seed would otherwise be a guess from decay data (the vault's most recently
-  // studied page), often in another subject entirely.
-  const guessedSeed = contextualSub.seedSlug == null || contextualSub.seedInferred;
-  const mode: Scope = chosenMode === 'notebook' && !notebookOffered
-    ? 'contextual'
-    : chosenMode ?? (notebookOffered && guessedSeed ? 'notebook' : 'contextual');
-  const sub = mode === 'contextual' ? contextualSub : mode === 'notebook' ? notebookSub! : fullSub;
+  const mode: Scope = chosenMode ?? 'contextual';
+  const sub = mode === 'contextual' ? contextualSub : fullSub;
 
   // A scope switch refits: the scopes have wildly different extents. While the layout runs the fit
   // waits for its settle; framing mid-run froze the frame with a subject still drifting outside it.
@@ -928,15 +878,6 @@ export function GraphPanel({ visible = true }: { visible?: boolean }) {
             onClick={() => chooseScope('contextual')}>
             This topic
           </button>
-          {notebook && notebookOffered && (
-            <button type="button" role="tab" aria-selected={mode === 'notebook'}
-              tabIndex={mode === 'notebook' ? 0 : -1}
-              className={mode === 'notebook' ? 'on' : ''}
-              title={notebook.notebook.title}
-              onClick={() => chooseScope('notebook')}>
-              This notebook
-            </button>
-          )}
           <button type="button" role="tab" aria-selected={mode === 'full'}
             tabIndex={mode === 'full' ? 0 : -1}
             className={mode === 'full' ? 'on' : ''}
@@ -957,12 +898,6 @@ export function GraphPanel({ visible = true }: { visible?: boolean }) {
         {/* Never show the "open a page" hint (nor an empty-looking canvas below) while the first
             load+layout is still in flight — both would misleadingly read as "there's nothing
             here" rather than "still working on it". */}
-        {!loading && mode === 'notebook' && notebook && (
-          <p className="graph-subtitle">
-            {notebook.notebook.title} · {sub.nodes.length} {sub.nodes.length === 1 ? 'page' : 'pages'}
-            {sub.nodes.length > 1 && sub.edges.length === 0 && ' · no links between them yet'}
-          </p>
-        )}
         {!loading && mode === 'contextual' && (
           seedTitle != null ? (
             <p className="graph-subtitle">
