@@ -786,6 +786,82 @@ describe('uiMessagesToChatMessages', () => {
     ]);
   });
 
+  it('restores signatures from history saved by the ai@6 stack (per-provider nested metadata)', () => {
+    // Older sessions persist { anthropic: { signature } } rather than the flat { signature } this
+    // wire writes; reading only the flat key sent every old block unsigned and the next Claude
+    // turn 400'd on "thinking.signature: Field required".
+    const messages: UIMessage[] = [
+      {
+        id: 'a1', role: 'assistant',
+        parts: [
+          { type: 'step-start' },
+          { type: 'reasoning', state: 'done', text: 'old reasoning', providerMetadata: { anthropic: { signature: 'sig_old' } } },
+          { type: 'reasoning', state: 'done', text: '', providerMetadata: { anthropic: { redactedData: 'opaque_old' } } },
+          { type: 'reasoning', state: 'done', text: 'both', providerMetadata: { signature: 'flat', anthropic: { signature: 'nested' } } },
+          { type: 'text', state: 'done', text: 'Answer.' },
+        ],
+      },
+    ];
+    expect(uiMessagesToChatMessages(messages)).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', text: 'old reasoning', signature: 'sig_old' },
+          { type: 'thinking', text: '', redacted: { data: 'opaque_old' } },
+          { type: 'thinking', text: 'both', signature: 'flat' },
+          { type: 'text', text: 'Answer.' },
+        ],
+      },
+    ]);
+  });
+
+  it('reads ai@6 dynamic-tool parts (MCP calls in older history) as the tool calls they were', () => {
+    const messages = [
+      {
+        id: 'a1', role: 'assistant',
+        parts: [
+          { type: 'step-start' },
+          { type: 'dynamic-tool', toolName: 'list_pages', toolCallId: 'tu_9', state: 'output-available', input: {}, output: { pages: [] } },
+          { type: 'step-start' },
+          { type: 'text', state: 'done', text: 'Found none.' },
+        ],
+      },
+    ] as unknown as UIMessage[];
+    expect(uiMessagesToChatMessages(messages)).toEqual([
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'tu_9', toolName: 'list_pages', input: {} }] },
+      { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tu_9', toolName: 'list_pages', output: { pages: [] } }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Found none.' }] },
+    ]);
+  });
+
+  it('leaves out a failed turn that is only its error note, but keeps a failed turn holding real work', () => {
+    const note = 'The tutor hit an error and this turn was lost: boom';
+    const messages: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      { id: 'a1', role: 'assistant', metadata: { failed: true }, parts: [{ type: 'step-start' }, { type: 'text', state: 'done', text: note }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'hi again' }] },
+      {
+        id: 'a2', role: 'assistant', metadata: { failed: true },
+        parts: [
+          { type: 'tool-quick_check', toolCallId: 'tc1', state: 'output-available', input: { question: 'q' }, output: { answer: 'a' } },
+          { type: 'text', state: 'done', text: note },
+        ],
+      },
+    ];
+    expect(uiMessagesToChatMessages(messages)).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      { role: 'user', content: [{ type: 'text', text: 'hi again' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', toolCallId: 'tc1', toolName: 'quick_check', input: { question: 'q' } },
+          { type: 'text', text: note },
+        ],
+      },
+      { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tc1', toolName: 'quick_check', output: { answer: 'a' } }] },
+    ]);
+  });
+
   it('round-trips a reasoning part into a ThinkingPart inside its own step block', () => {
     // The block-pause resubmit shape when thinking is active: the paused assistant message holds
     // thinking, text, and the tool call. The thinking part must come back FIRST in the same

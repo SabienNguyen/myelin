@@ -216,6 +216,44 @@ describe('anthropic request shaping', () => {
     ]);
   });
 
+  it('echoes thinking only for the in-flight tool loop, and never a block it cannot sign', async () => {
+    // Earlier turns' thinking is stripped by the API anyway, and a stale block there (older
+    // storage shape, reshaped turn) fails the whole request ("cannot be modified"). Inside the
+    // loop, an unsigned block (another provider's reasoning, a lost signature) is dropped too:
+    // the API rejects it with "thinking.signature: Field required". A turn left empty is dropped.
+    respond = okText;
+    await model().generate({
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'q' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', text: 'old turn', signature: 'sig_old' },
+            { type: 'text', text: 'answer' },
+          ],
+        },
+        { role: 'assistant', content: [{ type: 'thinking', text: 'only reasoning', signature: 'sig_x' }] },
+        { role: 'user', content: [{ type: 'text', text: 'next' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', text: 'unsigned reasoning' },
+            { type: 'thinking', text: 'signed', signature: 'sig_1' },
+            { type: 'tool-call', toolCallId: 'tu_1', toolName: 'lookup', input: {} },
+          ],
+        },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tu_1', toolName: 'lookup', output: 'ok' }] },
+      ],
+    });
+    const sent = captured[0].body.messages;
+    expect(sent.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
+    expect(sent[1].content).toEqual([{ type: 'text', text: 'answer' }]);
+    expect(sent[3].content).toEqual([
+      { type: 'thinking', thinking: 'signed', signature: 'sig_1' },
+      { type: 'tool_use', id: 'tu_1', name: 'lookup', input: {} },
+    ]);
+  });
+
   it('serializes file parts by mediaType: image block, document block, unknown type → named text block', async () => {
     respond = okText;
     await model().generate({
