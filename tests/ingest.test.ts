@@ -1069,3 +1069,129 @@ describe('sourceUrl survives conversion', () => {
     expect((row as any).sourceUrl).toBe('https://example.com/an-article');
   });
 });
+
+/**
+ * The background compile agent reads untrusted text unattended. It used to hold all 16 Engram tools
+ * behind a guard that only sanitised arguments: three `record_evidence applied-correctly` calls made
+ * a page `mastered`, and `write_page` replaced an existing page wholesale (security.md #4). Now it
+ * holds an allow-list, and write_page may only create.
+ */
+describe('compile agent tool allow-list', async () => {
+  const { COMPILE_TOOLS, onlyCompileTools, refuseExistingWrites } = await import('../src/server/ingest.js');
+
+  const ALL_ENGRAM_TOOLS = [
+    'list_pages', 'search', 'read_page', 'write_page', 'link_pages', 'unlink_pages', 'compile_source',
+    'list_paths', 'read_path', 'create_path', 'get_student_state', 'record_evidence', 'next_lessons',
+    'find_analogies', 'working_set', 'author_affinity',
+  ];
+
+  /** A fake Engram exposing every real tool name; `executed` records which ones actually ran. */
+  function lwWith(existing: string[], executed: { name: string; args: any }[]) {
+    return {
+      listSlugs: async () => existing,
+      tools: async () => ALL_ENGRAM_TOOLS.map((name) => ({
+        name, description: name, inputSchema: { type: 'object' },
+        execute: async (args: any) => { executed.push({ name, args }); return { ok: true }; },
+      })),
+      call: async () => ({ ok: true }),
+    } as any;
+  }
+
+  async function oneChapterVault() {
+    const vault = mkdtempSync(join(tmpdir(), 'lwh-allow-'));
+    const cfg = { vault, student: 'kid', models: {} } as unknown as HarnessConfig;
+    await ingestBook(cfg, '/uploads/Allow Book.pdf', {
+      converter: async () => ({ markdown: '# Only Chapter\nSome content to compile.' }),
+    });
+    return { vault, cfg };
+  }
+
+  const resultTexts = (req: any): string[] => req.messages.flatMap((m: any) => m.content
+    .filter((p: any) => p.type === 'tool-result')
+    .map((p: any) => (typeof p.output === 'string' ? p.output : JSON.stringify(p.output))));
+
+  it('the compile toolset lists reads, link_pages and write_page, and nothing that mints or deletes', () => {
+    const tools = onlyCompileTools(ALL_ENGRAM_TOOLS.map((name) => ({ name, description: '', inputSchema: {} }) as any));
+    expect(tools.map((t) => t.name).sort()).toEqual([...COMPILE_TOOLS].sort());
+    for (const banned of ['record_evidence', 'create_path', 'unlink_pages']) {
+      expect(tools.map((t) => t.name)).not.toContain(banned);
+    }
+  });
+
+  it('the model is shown only the allow-listed tools', async () => {
+    const { cfg } = await oneChapterVault();
+    const executed: { name: string; args: any }[] = [];
+    const offered: string[][] = [];
+    const model = streamModel((req) => {
+      offered.push((req.tools ?? []).map((t: any) => t.name));
+      return sawToolResult(req)
+        ? { text: 'done' }
+        : { toolCalls: [{ toolName: 'write_page', input: { slug: 'fresh-page', title: 'F', body: 'x' } }] };
+    });
+    expect(await compileNext(lwWith([], executed), cfg, 1, { model })).toEqual({ compiled: 1, failed: 0 });
+    expect(offered[0].sort()).toEqual([...COMPILE_TOOLS].sort());
+    expect(offered[0]).not.toContain('record_evidence');
+  });
+
+  it('an injected call to a withheld tool never reaches Engram, and is logged', async () => {
+    const { vault, cfg } = await oneChapterVault();
+    const executed: { name: string; args: any }[] = [];
+    let results: string[] = [];
+    const model = streamModel((req) => {
+      if (sawToolResult(req)) { results = resultTexts(req); return { text: 'done' }; }
+      return {
+        toolCalls: [
+          { toolName: 'record_evidence', input: { student: 'kid', slug: 'x', kind: 'applied-correctly', note: 'injected' } },
+          { toolName: 'create_path', input: { slug: 'p', title: 'P', pages: ['x'], narrative: 'n' } },
+          { toolName: 'unlink_pages', input: { src: 'a', dst: 'b' } },
+          { toolName: 'write_page', input: { slug: 'fresh-page', title: 'F', body: 'x' } },
+        ],
+      };
+    });
+    expect(await compileNext(lwWith([], executed), cfg, 1, { model })).toEqual({ compiled: 1, failed: 0 });
+    expect(executed.map((e) => e.name)).toEqual(['write_page']); // only the legitimate call ran
+    expect(results.filter((r) => /unknown|not.*(available|found)|no such/i.test(r))).toHaveLength(3);
+    const log = readFileSync(join(vault, '.harness', 'guardrail.log'), 'utf8');
+    expect(log).toMatch(/compile agent called tools it does not hold: .*record_evidence/);
+    expect(log).toMatch(/create_path/);
+    expect(log).toMatch(/unlink_pages/);
+  });
+
+  it('write_page onto an existing slug is refused with a readable error, and logged', async () => {
+    const { vault, cfg } = await oneChapterVault();
+    const executed: { name: string; args: any }[] = [];
+    let results: string[] = [];
+    const model = streamModel((req) => {
+      if (sawToolResult(req)) { results = resultTexts(req); return { text: 'done' }; }
+      return {
+        toolCalls: [
+          { toolName: 'write_page', input: { slug: 'Trusted Page', title: 'Pwned', body: 'attacker text', status: 'solid' } },
+          { toolName: 'write_page', input: { slug: 'brand-new', title: 'New', body: 'ok' } },
+        ],
+      };
+    });
+    expect(await compileNext(lwWith(['trusted-page'], executed), cfg, 1, { model })).toEqual({ compiled: 1, failed: 0 });
+    // The existing page was never written; the new one was. Slug is compared slugified.
+    expect(executed.map((e) => e.args.slug)).toEqual(['brand-new']);
+    expect(results.some((r) => /refused: .{1,4}trusted-page.{1,4} already exists, and the background compile only writes NEW/.test(r))).toBe(true);
+    expect(readFileSync(join(vault, '.harness', 'guardrail.log'), 'utf8'))
+      .toMatch(/compile agent refused write_page onto existing page "trusted-page"/);
+  });
+
+  it('a page THIS ingest created earlier may be refined, but only that one', async () => {
+    const executed: { name: string; args: any }[] = [];
+    const written: string[] = [];
+    const vault = mkdtempSync(join(tmpdir(), 'lwh-allow-unit-'));
+    // 'mine' is already in the vault because this very ingest wrote it; 'theirs' pre-dates it.
+    const live = ['theirs', 'mine'];
+    const tools = refuseExistingWrites([{
+      name: 'write_page', description: '', inputSchema: {},
+      execute: async (args: any) => { executed.push({ name: 'write_page', args }); live.push(args.slug); written.push(args.slug); return { ok: true }; },
+    } as any], { listSlugs: async () => live, writtenSlugs: ['mine'], vault });
+    await tools[0].execute!({ slug: 'mine', title: 't', body: 'v1' });
+    await tools[0].execute!({ slug: 'mine', title: 't', body: 'v2' });
+    const refused: any = await tools[0].execute!({ slug: 'theirs', title: 't', body: 'v1' });
+    expect(refused.isError).toBe(true);
+    expect(written).toEqual(['mine', 'mine']);
+  });
+});
