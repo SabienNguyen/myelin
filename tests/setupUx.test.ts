@@ -32,6 +32,16 @@ describe('modelLabel', () => {
     expect(modelLabel('claude-haiku-4-5')).toEqual({ name: 'Haiku 4.5', how: 'Anthropic API' });
   });
 
+  it.each([
+    ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-sonnet-5-5', 'Sonnet 5.5'],
+    ['claude-opus-5-6', 'Opus 5.6'], ['claude-opus-5-5', 'Opus 5.5'], ['claude-opus-5', 'Opus 5'],
+    ['claude-haiku-5-5', 'Haiku 5.5'], ['claude-fable-5-2', 'Fable 5.2'], ['claude-opus-4-8', 'Opus 4.8'],
+    // The API also serves dated snapshots; they name the same model as the alias.
+    ['claude-haiku-4-5-20251001', 'Haiku 4.5'], ['claude-opus-4-5-20251101', 'Opus 4.5'],
+  ])('renders %s as %s', (id, name) => {
+    expect(modelLabel(id)).toEqual({ name, how: 'Anthropic API' });
+  });
+
   // The badge said "via Anthropic API" over an openai: id, and ran it through the claude-* pretty
   // printer — a live badge read "Openai:gpt-5.6-luna", an id that exists nowhere, billed to the
   // wrong vendor. Naming the wrong vendor is the one thing this badge must never do.
