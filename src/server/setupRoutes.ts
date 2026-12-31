@@ -7,6 +7,7 @@ import { configSource, removedRouteMessage, type HarnessConfig, type ModelRole }
 import {
   applyCredentials, credentialsPath, looksLikeAnthropicKey, readCredentials, writeCredentials,
 } from './credentials.js';
+import { createModelDiscovery, type HostedAvailable } from './modelDiscovery.js';
 import { classifyConnectionError, detectOllama, type OllamaState } from './ollamaState.js';
 import {
   applyEnvValues, envShadow, PROVIDER_ENV_KEYS, readSettings, settingsPath, writeSettings,
@@ -285,13 +286,19 @@ export function buildSetupRoutes(
   /** What the endpoints report as installed/served right now, so the dialog can offer real ids
    *  instead of asking anyone to type one from memory. Each probe is short (the dialog fetches on
    *  open and must open instantly offline), a failed probe leaves its field absent, and nothing is
-   *  cached across requests — a model pulled a minute ago should appear on the next open. */
+   *  cached across requests — a model pulled a minute ago should appear on the next open. (The
+   *  hosted lists are the exception: modelDiscovery caches those for minutes.) */
   const DISCOVERY_TIMEOUT_MS = 1500;
   // Ollama's native API (tags, pull) lives at the server ROOT, not under the /v1 compat prefix the
   // chat routes use — strip a trailing /v1 so one env var configures both.
   const ollamaRoot = () => (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434/v1')
     .replace(/\/$/, '').replace(/\/v1$/, '');
-  const discoverModels = async (): Promise<{ ollama?: string[]; openaiCompat?: string[] }> => {
+  // Hosted providers: Anthropic, OpenAI and Groq when their key is present, OpenRouter's public
+  // catalog on request. Cached and time-boxed inside, so the popover never waits on them for long.
+  const hosted = createModelDiscovery({ fetchImpl: deps.probeFetch });
+  const discoverModels = async (
+    want: { openrouter?: boolean } = {},
+  ): Promise<{ ollama?: string[]; openaiCompat?: string[] } & HostedAvailable> => {
     const f = deps.probeFetch ?? fetch;
     const probe = async (url: string, headers?: Record<string, string>): Promise<unknown> => {
       const res = await f(url, { headers, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) });
@@ -300,16 +307,21 @@ export function buildSetupRoutes(
     };
     const compatBase = process.env.OPENAI_COMPAT_BASE_URL?.replace(/\/$/, '');
     const compatKey = process.env.OPENAI_COMPAT_API_KEY;
-    const [tags, ids] = await Promise.allSettled([
+    const [tags, ids, remote] = await Promise.allSettled([
       probe(`${ollamaRoot()}/api/tags`),
       // No base URL means no endpoint to ask — not a failed probe worth 1500ms.
       compatBase
         ? probe(`${compatBase}/models`, compatKey ? { authorization: `Bearer ${compatKey}` } : undefined)
         : Promise.reject(new Error('OPENAI_COMPAT_BASE_URL unset')),
+      hosted.discover(want),
     ]);
     const strings = (values: unknown[]): string[] =>
       values.filter((v): v is string => typeof v === 'string' && v.length > 0);
-    const available: { ollama?: string[]; openaiCompat?: string[] } = {};
+    const available: { ollama?: string[]; openaiCompat?: string[] } & HostedAvailable = {};
+    // discover() resolves even when a provider fails (it logs and leaves that provider out), so a
+    // rejection here would be a bug, not an outage — spread it and let the route 500 loudly.
+    if (remote.status === 'fulfilled') Object.assign(available, remote.value);
+    else throw remote.reason;
     if (tags.status === 'fulfilled') {
       const models = (tags.value as { models?: { name?: unknown }[] })?.models;
       const names = strings((Array.isArray(models) ? models : []).map((m) => m?.name));
@@ -323,7 +335,11 @@ export function buildSetupRoutes(
     return available;
   };
 
-  app.get('/api/setup/models', async (c) => c.json({ ...modelsState(), available: await discoverModels() }));
+  // ?openrouter=1 adds OpenRouter's catalog to `available`: the models popover asks for it, the
+  // first-run card (which reads this route only for Ollama tags) does not pay a network call for it.
+  app.get('/api/setup/models', async (c) => c.json({
+    ...modelsState(), available: await discoverModels({ openrouter: c.req.query('openrouter') === '1' }),
+  }));
 
   const detect = (): Promise<OllamaState> =>
     (deps.detect ?? detectOllama)(ollamaRoot(), { fetchImpl: deps.probeFetch });
