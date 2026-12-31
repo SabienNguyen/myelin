@@ -191,6 +191,34 @@ describe('anthropic request shaping', () => {
     expect(body.max_tokens).toBe(100);
   });
 
+  it('serializes server tool parts as server_tool_use plus web_search_tool_result, verbatim and in place', async () => {
+    respond = okText;
+    const results = [{ type: 'web_search_result', url: 'https://a.example', encrypted_content: 'enc1' }];
+    await model().generate({
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'q' }] },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', text: '', signature: 'sig_a' },
+            { type: 'server-tool-call', toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'x' } },
+            { type: 'server-tool-result', toolCallId: 'srv_1', toolName: 'web_search', output: results },
+            { type: 'thinking', text: '', signature: 'sig_b' },
+            { type: 'tool-call', toolCallId: 'tu_1', toolName: 'lookup', input: {} },
+          ],
+        },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tu_1', toolName: 'lookup', output: 'ok' }] },
+      ],
+    });
+    expect(captured[0].body.messages[1].content).toEqual([
+      { type: 'thinking', thinking: '', signature: 'sig_a' },
+      { type: 'server_tool_use', id: 'srv_1', name: 'web_search', input: { query: 'x' } },
+      { type: 'web_search_tool_result', tool_use_id: 'srv_1', content: results },
+      { type: 'thinking', thinking: '', signature: 'sig_b' },
+      { type: 'tool_use', id: 'tu_1', name: 'lookup', input: {} },
+    ]);
+  });
+
   it('serializes thinking parts back in position — signature intact, redacted as its wire block', async () => {
     respond = okText;
     await model().generate({
@@ -390,14 +418,90 @@ describe('anthropic streaming', () => {
     ].join('')]);
 
     const events = await collect(model().stream({ messages: USER_Q }));
-    // No tool-input-start/delta for a provider-executed tool: it is announced whole.
+    // No tool-input-start/delta for a provider-executed tool: it is announced whole, with the
+    // provider's raw block alongside so the in-flight turn can be echoed exactly.
     expect(events).toEqual([
-      { type: 'server-tool-call', toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'llm' } },
-      { type: 'server-tool-result', toolCallId: 'srv_1', toolName: 'web_search', output: [{ url: 'https://a.example' }] },
+      {
+        type: 'server-tool-call', toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'llm' },
+        block: { type: 'server_tool_use', id: 'srv_1', name: 'web_search', input: { query: 'llm' } },
+      },
+      {
+        type: 'server-tool-result', toolCallId: 'srv_1', toolName: 'web_search', output: [{ url: 'https://a.example' }],
+        block: { type: 'web_search_tool_result', tool_use_id: 'srv_1', content: [{ url: 'https://a.example' }] },
+      },
       {
         type: 'finish', reason: 'stop',
         usage: { inputTokens: 5, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 },
       },
+    ]);
+  });
+
+  it('keeps a programmatic web search exactly: raw server blocks, code_execution results, caller on tool_use', async () => {
+    // The owner's failing turn: web_search_20260209 filters results by running code, so the code
+    // execution calls web_search (with a `caller`, input whole on content_block_start), and the
+    // code_execution_tool_result arrives after the search result. Every block must come back raw.
+    const caller = { type: 'code_execution_20260120', tool_id: 'srv_ce' };
+    const ws = { type: 'server_tool_use', id: 'srv_ws', name: 'web_search', input: { query: 'flow state' }, caller };
+    const wsResult = { type: 'web_search_tool_result', tool_use_id: 'srv_ws', content: [{ type: 'web_search_result', url: 'https://a.example', encrypted_content: 'enc' }], caller };
+    const ceResult = { type: 'code_execution_tool_result', tool_use_id: 'srv_ce', content: { type: 'code_execution_result', stdout: '3 hits', return_code: 0 } };
+    respond = sse([[
+      frame('message_start', { type: 'message_start', message: { usage: {} } }),
+      frame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 'srv_ce', name: 'code_execution', input: {} } }),
+      frame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"code":"r = await web_search()"}' } }),
+      frame('content_block_stop', { type: 'content_block_stop', index: 0 }),
+      frame('content_block_start', { type: 'content_block_start', index: 1, content_block: ws }),
+      frame('content_block_stop', { type: 'content_block_stop', index: 1 }),
+      frame('content_block_start', { type: 'content_block_start', index: 2, content_block: wsResult }),
+      frame('content_block_stop', { type: 'content_block_stop', index: 2 }),
+      frame('content_block_start', { type: 'content_block_start', index: 3, content_block: ceResult }),
+      frame('content_block_stop', { type: 'content_block_stop', index: 3 }),
+      frame('content_block_start', { type: 'content_block_start', index: 4, content_block: { type: 'tool_use', id: 'tu_1', name: 'read_url', input: {}, caller: { type: 'direct' } } }),
+      frame('content_block_delta', { type: 'content_block_delta', index: 4, delta: { type: 'input_json_delta', partial_json: '{"url":"https://a.example"}' } }),
+      frame('content_block_stop', { type: 'content_block_stop', index: 4 }),
+      frame('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } }),
+      frame('message_stop', { type: 'message_stop' }),
+    ].join('')]);
+    const events = (await collect(model().stream({ messages: USER_Q })))
+      .filter((e) => e.type !== 'finish' && e.type !== 'tool-input-start' && e.type !== 'tool-input-delta');
+    expect(events).toEqual([
+      {
+        type: 'server-tool-call', toolCallId: 'srv_ce', toolName: 'code_execution', input: { code: 'r = await web_search()' },
+        block: { type: 'server_tool_use', id: 'srv_ce', name: 'code_execution', input: { code: 'r = await web_search()' } },
+      },
+      { type: 'server-tool-call', toolCallId: 'srv_ws', toolName: 'web_search', input: { query: 'flow state' }, block: ws },
+      { type: 'server-tool-result', toolCallId: 'srv_ws', toolName: 'web_search', output: wsResult.content, block: wsResult },
+      { type: 'server-tool-result', toolCallId: 'srv_ce', toolName: 'code_execution', output: ceResult.content, block: ceResult },
+      { type: 'tool-call', toolCallId: 'tu_1', toolName: 'read_url', input: { url: 'https://a.example' }, extra: { caller: { type: 'direct' } } },
+    ]);
+  });
+
+  it('echoes raw server blocks for the in-flight turn and drops them, with thinking, from earlier turns', async () => {
+    respond = okText;
+    const block = { type: 'server_tool_use', id: 'srv_1', name: 'web_search', input: { query: 'x' }, caller: { type: 'direct' } };
+    const result = { type: 'web_search_tool_result', tool_use_id: 'srv_1', content: [] };
+    const turn = (sig: string) => [
+      { type: 'thinking' as const, text: '', signature: sig },
+      { type: 'server-tool-call' as const, toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'x' }, block },
+      { type: 'server-tool-result' as const, toolCallId: 'srv_1', toolName: 'web_search', output: [], block: result },
+      { type: 'text' as const, text: 'Found it.' },
+    ];
+    await model().generate({
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'q1' }] },
+        { role: 'assistant', content: turn('sig_old') },
+        { role: 'user', content: [{ type: 'text', text: 'q2' }] },
+        { role: 'assistant', content: [...turn('sig_new'), { type: 'tool-call', toolCallId: 'tu_1', toolName: 'lookup', input: {}, extra: { caller: { type: 'direct' } } }] },
+        { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tu_1', toolName: 'lookup', output: 'ok' }] },
+      ],
+    });
+    const sent = captured[0].body.messages;
+    expect(sent[1].content).toEqual([{ type: 'text', text: 'Found it.' }]);
+    expect(sent[3].content).toEqual([
+      { type: 'thinking', thinking: '', signature: 'sig_new' },
+      block,
+      result,
+      { type: 'text', text: 'Found it.' },
+      { caller: { type: 'direct' }, type: 'tool_use', id: 'tu_1', name: 'lookup', input: {} },
     ]);
   });
 

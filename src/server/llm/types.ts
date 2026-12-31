@@ -28,6 +28,9 @@ export interface ToolCallPart {
    *  loop answers with an isError result instead of executing, so the model gets one chance to
    *  re-issue the call. Absent on every well-formed call. */
   inputError?: string;
+  /** Provider fields on the call beyond id/name/input (e.g. Anthropic's `caller` when code
+   *  execution invoked the tool). Echoed back so the in-flight turn reaches the API unchanged. */
+  extra?: Record<string, unknown>;
 }
 
 export interface ToolResultPart {
@@ -52,7 +55,37 @@ export interface FilePart {
   filename?: string;
 }
 
-export type ContentPart = TextPart | ThinkingPart | ToolCallPart | ToolResultPart | FilePart;
+/** A provider-executed (server) tool call and its result, e.g. Anthropic web search, kept IN PLACE
+ * on an assistant message. They exist so the turn goes back to the provider exactly as it arrived:
+ * one Anthropic response can run thinking, a web_search, its results, more thinking, another
+ * search, then a client tool_use, and the API verifies the in-flight turn's thinking blocks against
+ * that exact sequence. Dropping these (or regrouping thinking ahead of them) made the next loop
+ * step 400 with "thinking blocks in the latest assistant message cannot be modified". `output` is
+ * the provider's own payload (encrypted result content included), echoed verbatim. Only the
+ * Anthropic adapter serializes them; the OpenAI-compatible wires skip them. */
+export interface ServerToolCallPart {
+  type: 'server-tool-call';
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+  /** The provider's exact server_tool_use block (with fields like `caller` on a programmatic
+   *  call). Echoed verbatim when present: rebuilding it from the parsed fields loses them. */
+  block?: Record<string, unknown>;
+}
+
+export interface ServerToolResultPart {
+  type: 'server-tool-result';
+  toolCallId: string;
+  toolName: string;
+  output: unknown;
+  /** The provider's exact result block (web_search_tool_result, code_execution_tool_result, …),
+   *  echoed verbatim when present. */
+  block?: Record<string, unknown>;
+}
+
+export type ContentPart =
+  | TextPart | ThinkingPart | ToolCallPart | ToolResultPart | FilePart
+  | ServerToolCallPart | ServerToolResultPart;
 
 export interface ChatMessage {
   role: 'user' | 'assistant';
@@ -157,9 +190,9 @@ export type StreamEvent =
   | { type: 'tool-input-start'; toolCallId: string; toolName: string }
   | { type: 'tool-input-delta'; toolCallId: string; delta: string }
   // Assembled from input deltas; fires at block end.
-  | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown; inputError?: string }
-  | { type: 'server-tool-call'; toolCallId: string; toolName: string; input: unknown }
-  | { type: 'server-tool-result'; toolCallId: string; toolName: string; output: unknown }
+  | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown; inputError?: string; extra?: Record<string, unknown> }
+  | { type: 'server-tool-call'; toolCallId: string; toolName: string; input: unknown; block?: Record<string, unknown> }
+  | { type: 'server-tool-result'; toolCallId: string; toolName: string; output: unknown; block?: Record<string, unknown> }
   | { type: 'finish'; reason: FinishReason; usage: Usage };
 
 export interface GenerateResult {

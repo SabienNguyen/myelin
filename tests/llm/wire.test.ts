@@ -763,7 +763,7 @@ describe('uiMessagesToChatMessages', () => {
     ]);
   });
 
-  it('skips data parts, step-start markers, never-completed calls, and provider-executed tools', () => {
+  it('skips data parts, step-start markers and never-completed calls; keeps server tools in place', () => {
     const messages: UIMessage[] = [
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }, { type: 'data-note', data: { x: 1 } }] },
       {
@@ -776,13 +776,23 @@ describe('uiMessagesToChatMessages', () => {
             type: 'tool-web_search', toolCallId: 'ws1', state: 'output-available',
             providerExecuted: true, input: { query: 'q' }, output: [],
           },
+          { type: 'tool-web_search', toolCallId: 'ws2', state: 'input-available', providerExecuted: true, input: { query: 'cut' } },
           { type: 'text', state: 'done', text: 'Answer.' },
         ],
       },
     ];
+    // The finished web search goes back as the provider's call+result pair, on the assistant side,
+    // where it sat; the one with no result has nothing valid to echo.
     expect(uiMessagesToChatMessages(messages)).toEqual([
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-      { role: 'assistant', content: [{ type: 'text', text: 'Answer.' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'server-tool-call', toolCallId: 'ws1', toolName: 'web_search', input: { query: 'q' } },
+          { type: 'server-tool-result', toolCallId: 'ws1', toolName: 'web_search', output: [] },
+          { type: 'text', text: 'Answer.' },
+        ],
+      },
     ]);
   });
 
@@ -834,7 +844,7 @@ describe('uiMessagesToChatMessages', () => {
     ]);
   });
 
-  it('leaves out a failed turn that is only its error note, but keeps a failed turn holding real work', () => {
+  it('leaves out failed-turn error notes: a note-only turn entirely, a turn holding real work minus its note', () => {
     const note = 'The tutor hit an error and this turn was lost: boom';
     const messages: UIMessage[] = [
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
@@ -843,6 +853,7 @@ describe('uiMessagesToChatMessages', () => {
       {
         id: 'a2', role: 'assistant', metadata: { failed: true },
         parts: [
+          { type: 'text', state: 'done', text: 'Let me check.' },
           { type: 'tool-quick_check', toolCallId: 'tc1', state: 'output-available', input: { question: 'q' }, output: { answer: 'a' } },
           { type: 'text', state: 'done', text: note },
         ],
@@ -854,12 +865,48 @@ describe('uiMessagesToChatMessages', () => {
       {
         role: 'assistant',
         content: [
+          { type: 'text', text: 'Let me check.' },
           { type: 'tool-call', toolCallId: 'tc1', toolName: 'quick_check', input: { question: 'q' } },
-          { type: 'text', text: note },
         ],
       },
       { role: 'user', content: [{ type: 'tool-result', toolCallId: 'tc1', toolName: 'quick_check', output: { answer: 'a' } }] },
     ]);
+  });
+
+  it('resumes the in-flight turn from its recorded provider content, and rebuilds earlier turns from parts', () => {
+    // A block staged after a programmatic web search: the UI parts can't hold the provider's order
+    // (code_execution's result arrives after the web_search it ran), so the in-flight step goes
+    // back from the data-provider-turn record. Results still come from the tool parts, where the
+    // learner's answer lands; an earlier turn's record is ignored.
+    const exact = [
+      { type: 'thinking', text: '', signature: 'sig_1' },
+      { type: 'server-tool-call', toolCallId: 'ce', toolName: 'code_execution', input: { code: 'x' }, block: { type: 'server_tool_use', id: 'ce' } },
+      { type: 'server-tool-call', toolCallId: 'ws', toolName: 'web_search', input: {}, block: { type: 'server_tool_use', id: 'ws', caller: { type: 'c' } } },
+      { type: 'server-tool-result', toolCallId: 'ws', toolName: 'web_search', output: [], block: { type: 'web_search_tool_result', tool_use_id: 'ws' } },
+      { type: 'server-tool-result', toolCallId: 'ce', toolName: 'code_execution', output: {}, block: { type: 'code_execution_tool_result', tool_use_id: 'ce' } },
+      { type: 'tool-call', toolCallId: 'qc', toolName: 'quick_check', input: { question: 'q' } },
+    ];
+    const step = (id: string) => ({
+      id, role: 'assistant' as const,
+      parts: [
+        { type: 'step-start' },
+        { type: 'reasoning', state: 'done', text: '', providerMetadata: { signature: 'sig_1' } },
+        { type: 'tool-code_execution', toolCallId: 'ce', state: 'output-available', providerExecuted: true, input: { code: 'x' }, output: {} },
+        { type: 'tool-web_search', toolCallId: 'ws', state: 'output-available', providerExecuted: true, input: {}, output: [] },
+        { type: 'tool-quick_check', toolCallId: 'qc', state: 'output-available', input: { question: 'q' }, output: { answer: 'a' } },
+        { type: 'data-provider-turn', data: { content: exact } },
+      ],
+    });
+    const messages = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'first' }] }, step('a1'),
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'second' }] }, step('a2'),
+    ] as unknown as UIMessage[];
+    const out = uiMessagesToChatMessages(messages);
+    // Earlier turn: rebuilt from parts, one call+result pair per server tool part.
+    expect(out[1].content.map((c) => c.type)).toEqual(['thinking', 'server-tool-call', 'server-tool-result', 'server-tool-call', 'server-tool-result', 'tool-call']);
+    // In-flight turn: the record, verbatim, then the block's result from its part.
+    expect(out[4]).toEqual({ role: 'assistant', content: exact });
+    expect(out[5]).toEqual({ role: 'user', content: [{ type: 'tool-result', toolCallId: 'qc', toolName: 'quick_check', output: { answer: 'a' } }] });
   });
 
   it('round-trips a reasoning part into a ThinkingPart inside its own step block', () => {

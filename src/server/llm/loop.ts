@@ -21,6 +21,10 @@ export type LoopTool = ToolDecl & {
 export type LoopEvent =
   | StreamEvent
   | { type: 'step-start' | 'step-finish' }
+  // A step's exact assistant content (raw provider blocks, arrival order), emitted when it holds
+  // something only an exact echo can resume: thinking, a server tool, or provider call fields. The
+  // wire persists it so a block resubmit resumes the in-flight turn as the provider sent it.
+  | { type: 'step-content'; content: ContentPart[] }
   // Emitted as each loop-executed tool settles, so the wire layer can round-trip the output to
   // the client's already-rendered tool part (the provider stream itself never carries results).
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean };
@@ -78,7 +82,14 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
     opts.signal?.throwIfAborted();
     opts.onEvent?.({ type: 'step-start' });
     let text = '';
-    const thinking: ContentPart[] = [];
+    // The step's assistant content IN ARRIVAL ORDER. One Anthropic response with web search runs
+    // thinking, server_tool_use, its result, more thinking, another search, then a client tool_use;
+    // the API checks the in-flight turn's thinking against exactly that sequence, so regrouping
+    // (all thinking, then text, then calls) or dropping the server blocks made the next step 400
+    // with "thinking blocks in the latest assistant message cannot be modified". Content blocks
+    // never overlap on any wire, so the order blocks start in is the order they belong in.
+    const ordered: ContentPart[] = [];
+    const textBlocks = new Map<string, { type: 'text'; text: string }>();
     const toolCalls: ToolCallPart[] = [];
     for await (const ev of opts.model.stream({
       system: opts.system,
@@ -89,21 +100,45 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
       signal: opts.signal,
     })) {
       opts.onEvent?.(ev);
-      if (ev.type === 'text-delta') {
+      if (ev.type === 'text-start') {
+        const block = { type: 'text' as const, text: '' };
+        textBlocks.set(ev.id, block);
+        ordered.push(block);
+      } else if (ev.type === 'text-delta') {
         text += ev.text;
+        let block = textBlocks.get(ev.id);
+        if (!block) { // a wire that streamed text without opening the block first
+          block = { type: 'text', text: '' };
+          textBlocks.set(ev.id, block);
+          ordered.push(block);
+        }
+        block.text += ev.text;
       } else if (ev.type === 'thinking-end') {
         // thinking-end carries the assembled block (text+signature, or the redacted payload), so
         // no delta re-accumulation here. Collected even when empty: a signature with no visible
         // text (display-omitted thinking) must still round-trip.
-        thinking.push({
+        ordered.push({
           type: 'thinking', text: ev.text,
           ...(ev.signature !== undefined ? { signature: ev.signature } : {}),
           ...(ev.redacted !== undefined ? { redacted: ev.redacted } : {}),
         });
       } else if (ev.type === 'tool-call') {
-        toolCalls.push({
+        const call: ToolCallPart = {
           type: 'tool-call', toolCallId: ev.toolCallId, toolName: ev.toolName, input: ev.input,
           ...(ev.inputError !== undefined ? { inputError: ev.inputError } : {}),
+          ...(ev.extra !== undefined ? { extra: ev.extra } : {}),
+        };
+        toolCalls.push(call);
+        ordered.push(call);
+      } else if (ev.type === 'server-tool-call') {
+        ordered.push({
+          type: 'server-tool-call', toolCallId: ev.toolCallId, toolName: ev.toolName, input: ev.input,
+          ...(ev.block !== undefined ? { block: ev.block } : {}),
+        });
+      } else if (ev.type === 'server-tool-result') {
+        ordered.push({
+          type: 'server-tool-result', toolCallId: ev.toolCallId, toolName: ev.toolName, output: ev.output,
+          ...(ev.block !== undefined ? { block: ev.block } : {}),
         });
       } else if (ev.type === 'finish') {
         usage.inputTokens += ev.usage.inputTokens;
@@ -112,18 +147,16 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
         usage.cacheWriteTokens += ev.usage.cacheWriteTokens;
       }
     }
+    // Empty text blocks are dropped: the wire rejects an empty text block, and one carries nothing.
+    const content = ordered.filter((p) => p.type !== 'text' || p.text !== '');
+    if (content.some((p) => p.type === 'thinking' || p.type === 'server-tool-call'
+      || p.type === 'server-tool-result' || (p.type === 'tool-call' && p.extra !== undefined))) {
+      opts.onEvent?.({ type: 'step-content', content });
+    }
     opts.onEvent?.({ type: 'step-finish' });
     opts.onUsage?.({ ...usage });
     steps.push({ toolCalls, text });
 
-    // Thinking first, mirroring wire order (it streams ahead of text and tool calls): the
-    // Anthropic API rejects the next request when thinking is active and the thinking block that
-    // preceded a tool_use is missing from the echoed assistant turn — this line is the fix.
-    const content: ContentPart[] = [
-      ...thinking,
-      ...(text ? [{ type: 'text', text } satisfies ContentPart] : []),
-      ...toolCalls,
-    ];
     // A no-text no-tool-call step appends nothing: an empty content array is invalid on the
     // Anthropic wire and would poison the transcript for any later request built from it.
     if (content.length) messages.push({ role: 'assistant', content });

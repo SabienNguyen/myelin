@@ -43,7 +43,9 @@ type WireBlock =
   | { type: 'redacted_thinking'; data: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
   | { type: 'server_tool_use'; id: string; name: string; input: unknown }
-  | { type: 'web_search_tool_result'; tool_use_id: string; content: unknown };
+  // Every server tool's result type is `<tool>_tool_result` (web_search, code_execution,
+  // bash_code_execution, web_fetch…); matched by isServerToolResult and kept verbatim.
+  | { type: `${string}_tool_result`; tool_use_id: string; content: unknown };
 
 type WireEvent =
   | { type: 'message_start'; message?: { usage?: WireUsage } }
@@ -83,6 +85,14 @@ function currentLoopStart(messages: ChatRequest['messages']): number {
   return 0;
 }
 
+/** Parts sent only for the in-flight tool loop. Thinking, because the API strips earlier turns'
+ * thinking anyway. Server tool blocks, because a saved turn can hold them only partly (a
+ * programmatic web search's code_execution call whose result an older build never kept, or a
+ * `caller` reference to a block that isn't there), and an earlier turn gains nothing from them:
+ * the model's own prose already says what the search found. */
+const loopOnly = (p: ContentPart): boolean =>
+  p.type === 'thinking' || p.type === 'server-tool-call' || p.type === 'server-tool-result';
+
 function contentBlock(part: ContentPart): Json {
   switch (part.type) {
     case 'text':
@@ -98,7 +108,17 @@ function contentBlock(part: ContentPart): Json {
           ...(part.signature !== undefined ? { signature: part.signature } : {}),
         };
     case 'tool-call':
-      return { type: 'tool_use', id: part.toolCallId, name: part.toolName, input: part.input };
+      return { ...(part.extra ?? {}), type: 'tool_use', id: part.toolCallId, name: part.toolName, input: part.input };
+    case 'server-tool-call':
+      // Copies, not the stored objects: buildBody's cache marker writes cache_control onto a
+      // message's last block, and on the stored block it would leak into every later request.
+      return part.block ? { ...part.block } : { type: 'server_tool_use', id: part.toolCallId, name: part.toolName, input: part.input };
+    case 'server-tool-result':
+      // The provider's own block, verbatim (encrypted result content included): the in-flight turn
+      // is verified against what the API sent, so nothing here may be reshaped. The fallback (a
+      // part saved before blocks were kept) follows the `<tool>_tool_result` naming every server
+      // tool uses.
+      return part.block ? { ...part.block } : { type: `${part.toolName}_tool_result`, tool_use_id: part.toolCallId, content: part.output };
     case 'tool-result':
       return {
         type: 'tool_result',
@@ -138,7 +158,7 @@ function buildBody(modelId: string, req: ChatRequest, stream: boolean): Json {
   const messages = req.messages
     .map((m, i) => ({
       role: m.role,
-      content: m.content.filter((p) => echoable(p) && (i >= loopStart || p.type !== 'thinking')).map(contentBlock),
+      content: m.content.filter((p) => echoable(p) && (i >= loopStart || !loopOnly(p))).map(contentBlock),
     }))
     // A message left empty by the filter (an assistant turn that was only reasoning) would 400 on
     // its own; the API accepts the consecutive same-role turns dropping it leaves.
@@ -259,6 +279,21 @@ interface OpenBlock {
   kind: 'text' | 'tool' | 'server-tool' | 'thinking';
   id: string; name: string; json: string;
   thinking: string; signature?: string; redacted?: { data: string };
+  /** The raw content_block_start block for tool_use / server_tool_use, kept so the call can be
+   *  echoed with every provider field it arrived with (`caller` on a programmatic call). */
+  start?: Record<string, unknown>;
+}
+
+/** A result block for a server tool: web_search_tool_result, code_execution_tool_result,
+ *  bash_code_execution_tool_result, web_fetch_tool_result… — every server tool's result type is
+ *  `<tool>_tool_result`. The client tool's own `tool_result` never streams back, so it can't match. */
+const isServerToolResult = (type: string): boolean => type.endsWith('_tool_result') && type !== 'tool_result';
+
+/** The block's input when the wire sent no input_json_delta: a programmatic call (code execution
+ *  invoking a tool) carries its input whole on content_block_start instead. */
+function startInput(st: OpenBlock): unknown {
+  const input = st.start?.input;
+  return input !== null && typeof input === 'object' ? input : {};
 }
 
 /** The events that close one open block. Shared by content_block_stop and the truncated-stream
@@ -273,13 +308,22 @@ function* closeBlock(st: OpenBlock): Generator<StreamEvent> {
       ...(st.redacted !== undefined ? { redacted: st.redacted } : {}),
     };
   } else {
-    // A no-argument tool streams no input_json_delta at all: empty accumulation is {}.
-    // Truncated/malformed JSON rides as inputError rather than throwing — see
-    // parseToolArguments; a dead turn is the worse answer on every provider.
-    const parsed = parseToolArguments(st.json);
-    yield st.kind === 'tool'
-      ? { type: 'tool-call', toolCallId: st.id, toolName: st.name, ...parsed }
-      : { type: 'server-tool-call', toolCallId: st.id, toolName: st.name, input: parsed.input };
+    // A no-argument tool streams no input_json_delta at all: empty accumulation is {} (or the
+    // start block's input, see startInput). Truncated/malformed JSON rides as inputError rather
+    // than throwing — see parseToolArguments; a dead turn is the worse answer on every provider.
+    const parsed = st.json === '' ? { input: startInput(st) } : parseToolArguments(st.json);
+    if (st.kind === 'tool') {
+      const { type: _t, id: _i, name: _n, input: _in, ...rest } = st.start ?? {};
+      yield {
+        type: 'tool-call', toolCallId: st.id, toolName: st.name, ...parsed,
+        ...(Object.keys(rest).length ? { extra: rest } : {}),
+      };
+    } else {
+      yield {
+        type: 'server-tool-call', toolCallId: st.id, toolName: st.name, input: parsed.input,
+        ...(st.start ? { block: { ...st.start, input: parsed.input } } : {}),
+      };
+    }
   }
 }
 
@@ -369,19 +413,34 @@ export function anthropicModel(opts: AnthropicModelOptions): ChatModel {
                 });
                 yield { type: 'thinking-start', id };
               } else if (block.type === 'tool_use') {
-                blocks.set(ev.index, { kind: 'tool', id: block.id, name: block.name, json: '', thinking: '' });
+                blocks.set(ev.index, {
+                  kind: 'tool', id: block.id, name: block.name, json: '', thinking: '',
+                  start: { ...(block as unknown as Record<string, unknown>) },
+                });
                 yield { type: 'tool-input-start', toolCallId: block.id, toolName: block.name };
               } else if (block.type === 'server_tool_use') {
                 // Buffered silently: a provider-executed call is announced whole at block stop.
-                blocks.set(ev.index, { kind: 'server-tool', id: block.id, name: block.name, json: '', thinking: '' });
+                blocks.set(ev.index, {
+                  kind: 'server-tool', id: block.id, name: block.name, json: '', thinking: '',
+                  start: { ...(block as unknown as Record<string, unknown>) },
+                });
                 serverToolNames.set(block.id, block.name);
-              } else if (block.type === 'web_search_tool_result') {
+              } else if (isServerToolResult(block.type)) {
+                // Arrives whole. Kept verbatim (`block`): the in-flight turn is echoed back to the
+                // API exactly as sent, and a code_execution_tool_result dropped here left its
+                // call unanswered and the turn reshaped ("thinking blocks … cannot be modified").
+                const raw = block as unknown as Record<string, unknown> & { tool_use_id: string; content?: unknown };
                 yield {
                   type: 'server-tool-result',
-                  toolCallId: block.tool_use_id,
-                  toolName: serverToolNames.get(block.tool_use_id) ?? 'web_search',
-                  output: block.content,
+                  toolCallId: raw.tool_use_id,
+                  toolName: serverToolNames.get(raw.tool_use_id) ?? block.type.slice(0, -'_tool_result'.length),
+                  output: raw.content,
+                  block: { ...raw },
                 };
+              } else {
+                // A block type this adapter doesn't know. Said out loud: it can't be echoed, so a
+                // turn that needs it back will fail, and the log names why.
+                console.error(`anthropic: unhandled content block type '${(block as { type: string }).type}'`);
               }
               break;
             }
