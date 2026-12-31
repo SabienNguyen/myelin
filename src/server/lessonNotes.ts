@@ -74,7 +74,7 @@ function pickString(v: unknown): string | undefined {
  *  `problemLatex`/`finalLatex`, writing_draft's `prompt`/`draft`, ...) — this reads the field names
  *  common across them and falls back to a truncated JSON dump rather than guessing wrong, since a
  *  lesson note that says too much verbatim is far cheaper than one that silently drops the answer. */
-function exchangeFromBlock(
+export function exchangeFromBlock(
   input: unknown, output: unknown,
 ): { prompt: string; answer: string; verdict?: string } {
   const i = (input ?? {}) as Record<string, unknown>;
@@ -168,7 +168,27 @@ function lessonNotesMarkdown(turn: LessonTurn): string {
  *  this twice for the same turn overwrites the file and the ledger row rather than duplicating
  *  either. Never throws into a learner's turn on its own — callers (session.ts's onEnd hook) are
  *  responsible for the fire-and-forget `.catch`. */
-export async function enqueueLessonNotes(
+export function enqueueLessonNotes(
+  vault: string, turn: LessonTurn, deps: { lw: Engram; cfg: HarnessConfig },
+): Promise<void> {
+  const p = queueLessonNotes(vault, turn, deps);
+  inFlight.add(p);
+  const drop = () => { inFlight.delete(p); };
+  p.then(drop, drop);
+  return p;
+}
+
+// Turns whose notes are still being written and queued. Starting a fresh chat archives the thread,
+// and a last turn's notes still on their way must reach the compile queue before that.
+const inFlight = new Set<Promise<void>>();
+
+/** Resolves once every enqueueLessonNotes call made so far has finished, failed ones included
+ *  (their callers already log the failure). */
+export async function settleLessonNotes(): Promise<void> {
+  await Promise.allSettled([...inFlight]);
+}
+
+async function queueLessonNotes(
   vault: string, turn: LessonTurn, deps: { lw: Engram; cfg: HarnessConfig },
 ): Promise<void> {
   const safeEndedAt = turn.endedAt.replace(/[^0-9a-zA-Z]+/g, '-');

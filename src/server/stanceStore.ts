@@ -49,3 +49,13 @@ export function readStance(vault: string, threadId: string): Stance | null {
 export function setStance(vault: string, threadId: string, stance: Stance): void {
   atomicWrite(storePath(vault), JSON.stringify({ ...readStances(vault), [threadId]: stance }, null, 2));
 }
+
+/** Drop a thread's stance. A fresh chat starts at the default level: the stance was a choice about
+ * how the archived chat should be taught, and the carry-over summary says what the learner asked
+ * for. */
+export function clearStance(vault: string, threadId: string): void {
+  const stances = readStances(vault);
+  if (!(threadId in stances)) return;
+  delete stances[threadId];
+  atomicWrite(storePath(vault), JSON.stringify(stances, null, 2));
+}

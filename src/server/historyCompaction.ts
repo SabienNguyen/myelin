@@ -79,6 +79,12 @@ export interface CompactionBlock {
 
 const dir = (vault: string) => join(vault, '.harness', 'compaction');
 
+/** Where a thread's stored summary blocks live on disk. */
+export function compactionFile(vault: string, threadId: string): string {
+  assertThreadId(threadId);
+  return join(dir(vault), `${threadId}.json`);
+}
+
 export function readBlocks(vault: string, threadId: string): CompactionBlock[] {
   assertThreadId(threadId);
   const p = join(dir(vault), `${threadId}.json`);
@@ -169,7 +175,7 @@ export function planCompaction(
     ?? allowed[allowed.length - 1]!;
 }
 
-const summarySchema = z.object({
+export const summarySchema = z.object({
   summary: z.string(),
   openThreads: z.array(z.string()),
 });

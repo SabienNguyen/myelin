@@ -24,7 +24,7 @@ import { dirname } from 'node:path';
 
 /** `mode` is for secrets (credentials.json, settings.json). The temp file is always freshly
  *  created, so unlike an in-place rewrite the mode applies on every save, not just the first. */
-export function atomicWrite(path: string, text: string, mode?: number): void {
+export function atomicWrite(path: string, text: string | Uint8Array, mode?: number): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
   const tmpPath = `${path}.tmp-${process.pid}`;

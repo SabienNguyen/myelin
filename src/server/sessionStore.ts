@@ -5,6 +5,12 @@ import { dedupeById } from '../shared/messages.js';
 
 const dir = (vault: string) => join(vault, '.harness', 'sessions');
 
+/** Where a thread's messages live on disk. */
+export function threadFile(vault: string, threadId: string): string {
+  assertThreadId(threadId);
+  return join(dir(vault), `${threadId}.json`);
+}
+
 // threadId is client-supplied and becomes a file name. Anything outside this
 // allowlist (slashes, dots, empty, over-long) could escape .harness/sessions
 // and violate the single-writer invariant — the harness may only write under
@@ -169,18 +175,20 @@ export function deleteThread(vault: string, threadId: string) {
   const p = join(dir(vault), `${threadId}.json`);
   const ids = (loadThread(vault, threadId) as any[])
     .map((m) => m?.id).filter((id): id is string => typeof id === 'string');
-  if (ids.length > 0) {
-    const tombstones = readTombstones(vault);
-    tombstones[threadId] = [...new Set([...(tombstones[threadId] ?? []), ...ids])];
-    mkdirSync(join(vault, '.harness'), { recursive: true });
-    atomicWrite(tombstonesPath(vault), JSON.stringify(tombstones));
-  }
+  // Files first, tombstones after: a failure while removing the thread must not leave tombstones
+  // behind that make the still-live thread refuse its own next save (assertNotDeleted).
   if (existsSync(p)) unlinkSync(p);
   // A thread's compaction blocks are keyed by message id, and a new thread created under the
   // same id would hold none of those ids — historyCompaction drops stale blocks on its own, but
   // leaving the file behind would keep a deleted conversation's summary on disk.
   const c = join(vault, '.harness', 'compaction', `${threadId}.json`);
   if (existsSync(c)) unlinkSync(c);
+  if (ids.length > 0) {
+    const tombstones = readTombstones(vault);
+    tombstones[threadId] = [...new Set([...(tombstones[threadId] ?? []), ...ids])];
+    mkdirSync(join(vault, '.harness'), { recursive: true });
+    atomicWrite(tombstonesPath(vault), JSON.stringify(tombstones));
+  }
 }
 
 export function logGuardrail(vault: string, entry: string) {
