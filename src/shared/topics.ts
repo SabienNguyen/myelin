@@ -1,6 +1,6 @@
 // The pages a conversation worked on, read from its tool parts. Shared because the server derives
-// a notebook's topics and the tutor's current topic from it, and the client's Stage lists the same
-// pages for the open conversation — one reading of "which pages", not two that drift.
+// the tutor's current topic from it, and the client's Stage and Graph list the same pages for the
+// open conversation — one reading of "which pages", not two that drift.
 import { isToolUIPart, getToolName, type UIMessage } from './uiMessages.js';
 
 /** Tool names whose `slug` input names the page a turn was actually working on — as opposed to
@@ -15,16 +15,15 @@ export function threadTopic(messages: UIMessage[]): string | null {
   return topicSlugs(messages).at(-1) ?? null;
 }
 
-/** Every page this thread worked on, first-seen order, no repeats — a notebook's topics are the
- *  union of these across its conversations (notebookStore.ts's notebookTopics). Pure. */
+/** Every page this thread worked on, first-seen order, no repeats. Pure. */
 export function pagesTouched(messages: UIMessage[]): string[] {
   return [...new Set(topicSlugs(messages))];
 }
 
-// Runs on thread files read back from disk (notebook topics), not only on a request's validated
-// messages — and saveThread stores unvalidated client JSON, so a null message or a part with no
-// type is possible there. One bad file must not take down every notebook view or chat turn that
-// reads it, so anything that is not message-shaped is skipped.
+// Runs on the thread file read back from disk as well as on a request's validated messages, and
+// saveThread stores unvalidated client JSON, so a null message or a part with no type is possible
+// there. One bad entry must not take down the Stage or a chat turn that reads it, so anything
+// that is not message-shaped is skipped.
 function topicSlugs(messages: UIMessage[]): string[] {
   const slugs: string[] = [];
   for (const m of messages as unknown[]) {

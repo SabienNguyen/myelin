@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { BLOCK_TOOLS, BLOCK_TOOL_NAMES, type BlockToolName } from '../shared/blocks.js';
 import { UI_TOOLS } from '../shared/uiTools.js';
 import { isToolUIPart, getToolName, type UIMessage } from '../shared/uiMessages.js';
-import { pagesTouched, threadTopic } from '../shared/topics.js';
+import { threadTopic } from '../shared/topics.js';
+import { CHAT_THREAD_ID } from '../shared/thread.js';
 import {
   createUiStream, generateMessageId, runLoop, uiMessagesToChatMessages, zeroUsage,
   type ChatMessage, type ChatModel, type LoopTool, type Usage,
@@ -26,8 +27,7 @@ import { readGoal, pathProgress } from './goalStore.js';
 import { buildBootstrapContext, buildInstructions, type Mode, type TurnFacts } from './prompt.js';
 import { readSources } from './provenance.js';
 import { lastUserText } from './deriveMode.js';
-import { loadThread, logGuardrail, saveThread } from './sessionStore.js';
-import { notebookForThread, notebookTopics } from './notebookStore.js';
+import { logGuardrail, saveThread } from './sessionStore.js';
 import { readStance, STANCE_INSTRUCTIONS } from './stanceStore.js';
 import { recordUsage } from './usageLedger.js';
 import { buildWebTools } from './webTools.js';
@@ -165,7 +165,7 @@ export function sanitizeToolArgs(args: any, toolName: string, student: string, k
 /** The model's tool-call input with its slug repaired the way guardMcpTools' execute will repair
  *  it, for the UI stream. The execute wrapper alone fixed the call but not the saved part, so a
  *  record_evidence on 'derivative' that landed on 'derivatives' showed a chip linking to "nothing
- *  written", a "not started" Stage row, and a notebook that omitted the page. Returns the input
+ *  written", a "not started" Stage row. Returns the input
  *  unchanged (same object) when nothing needed repair. */
 export function withRepairedSlug(toolName: string, input: unknown, knownSlugs: string[]): unknown {
   const slug = (input as { slug?: unknown } | null)?.slug;
@@ -474,8 +474,8 @@ export function toolFitsTurn(name: string, t: {
   return t.research || ASKS_FOR_LITERATURE.test(t.lastUserText);
 }
 
-// threadTopic and pagesTouched live in shared/topics.ts: the client's Stage lists the same pages.
-export { threadTopic, pagesTouched };
+// threadTopic lives in shared/topics.ts beside pagesTouched, which the client's Stage reads.
+export { threadTopic };
 
 /** The first sentence of an aside's markdown answer, for the HARNESS note that tells the tutor
  *  what the student already knows — the WHOLE answer would double the tail note's length per
@@ -1003,28 +1003,8 @@ export function createTutorSession(
 ) {
   // Keep thread state here; resolve the configured model inside each respond call.
 
-  async function bootstrap(mode: Mode, slugs: string[], threadId: string, greeting = false): Promise<string> {
+  async function bootstrap(mode: Mode, slugs: string[], greeting = false): Promise<string> {
     const activeGoal = readGoal(cfg.vault);
-    // The notebook this conversation is filed under, if any: its title, its sources' titles and
-    // the pages it already covers, so the tutor draws on the learner's own material first. Derived
-    // the same way the notebook view derives it (notebookTopics), so the two cannot disagree.
-    // Notebook context is an aid, never a precondition: failing to build it logs and the turn runs
-    // without it rather than failing the learner's first message.
-    let notebook: { title: string; sources: string[]; topics: string[] } | undefined;
-    try {
-      const nb = notebookForThread(cfg.vault, threadId);
-      if (nb) {
-        const known = new Set(slugs);
-        const sources = readSources(cfg.vault);
-        notebook = {
-          title: nb.title,
-          sources: sources.filter((s) => nb.sources.includes(s.book)).map((s) => s.title),
-          topics: notebookTopics(nb, (t) => pagesTouched(loadThread(cfg.vault, t) as UIMessage[]), sources, (s) => known.has(s)),
-        };
-      }
-    } catch (e) {
-      console.error('[notebooks] could not build notebook context, continuing without it:', e);
-    }
     const [state, lessonsRes] = await Promise.all([
       lw.call('get_student_state', { student: cfg.student }),
       // A page-kind goal narrows next_lessons to the prerequisite walk toward it (queries.ts's
@@ -1060,7 +1040,6 @@ export function createTutorSession(
       goal: goalCtx,
       emptyVault: slugs.length === 0,
       courseBank: readBank(cfg.vault),
-      notebook,
     });
     // Ground the model in the REAL page ids — small models otherwise invent slugs like
     // "derivatives-introduction" and every downstream slug-taking call fails. Capped at scale:
@@ -1068,9 +1047,6 @@ export function createTutorSession(
     const relevant = [
       ...lessons.map((l: any) => l.slug),
       ...(goalCtx?.pages ?? []),
-      // Same cap as the Notebook line itself (prompt.ts): a source can span hundreds of pages, and
-      // an uncapped list here is the scale problem slugListLine's own cap exists to prevent.
-      ...(notebook?.topics.slice(0, 30) ?? []),
       ...readBank(cfg.vault).map((p) => `course-${p.source}`),
     ];
     return `${ctx}\n${slugListLine(slugs, relevant)}`;
@@ -1101,7 +1077,7 @@ export function createTutorSession(
   const groundingToldByThread = new Map<string, Set<string>>();
 
   async function respond(
-    messages: UIMessage[], mode: Mode, threadId = 'default', signal?: AbortSignal,
+    messages: UIMessage[], mode: Mode, threadId = CHAT_THREAD_ID, signal?: AbortSignal,
   ): Promise<Response> {
     // Snapshot one adapter per turn: UI saves affect the next request, not an in-flight loop.
     const model = opts.model ?? chatModelFor('tutor', cfg);
@@ -1377,12 +1353,12 @@ export function createTutorSession(
         const leading: ChatMessage[] = [];
         const trailing: ChatMessage[] = [];
         const openedWithGreeting = isBareGreeting(lastUserText(messages));
-        if (isFirstTurn) leading.push(userTurn(await bootstrap(mode, slugs, threadId, openedWithGreeting)));
+        if (isFirstTurn) leading.push(userTurn(await bootstrap(mode, slugs, openedWithGreeting)));
         else if (modeSwitched) trailing.push(userTurn(
           `HARNESS: the student just switched the tutor mode to ${mode.toUpperCase()}. `
           + 'Fresh session context follows — trust it over anything earlier in this conversation '
           + '(mastery and due reviews may have changed since the conversation started).\n\n'
-          + await bootstrap(mode, slugs, threadId, openedWithGreeting),
+          + await bootstrap(mode, slugs, openedWithGreeting),
         ));
         // The thread's stance (/beginner|/intermediate|/advanced — stanceStore.ts) rides EVERY
         // turn while set, as a tail note under the same Tier-2 cache-prefix rule as the notes

@@ -49,12 +49,3 @@ export function readStance(vault: string, threadId: string): Stance | null {
 export function setStance(vault: string, threadId: string, stance: Stance): void {
   atomicWrite(storePath(vault), JSON.stringify({ ...readStances(vault), [threadId]: stance }, null, 2));
 }
-
-/** Drop a thread's stance — chatRoute's DELETE calls this beside deleteThread, so a deleted
- * conversation's stance cannot leak into a future thread that reuses the id. */
-export function clearStance(vault: string, threadId: string): void {
-  const stances = readStances(vault);
-  if (!(threadId in stances)) return;
-  delete stances[threadId];
-  atomicWrite(storePath(vault), JSON.stringify(stances, null, 2));
-}
