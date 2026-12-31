@@ -314,6 +314,9 @@ export function echoMetadata(meta: Record<string, unknown> | undefined): { signa
   };
 }
 
+/** The result replayed for a tool call that never got one (see the flush in uiMessagesToChatMessages). */
+export const UNANSWERED = { skipped: true, note: 'The learner did not answer this and moved on.' };
+
 /** A step's recorded provider content (the `data-provider-turn` part the loop's step-content event
  * became), or undefined when the step has none or it doesn't have the shape this wire wrote. A
  * malformed record falls back to rebuilding from parts rather than sending junk. */
@@ -438,6 +441,14 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
                   type: 'tool-result', toolCallId: part.toolCallId, toolName,
                   output: part.errorText ?? 'unknown error', isError: true,
                 });
+              } else if (!inFlight) {
+                // A call in an EARLIER turn that never got a result: a block the learner left
+                // unanswered and moved on from, or a turn stopped while a block waited. The API
+                // refuses a tool_use with no tool_result after it, and since the call is stored,
+                // every later turn in the thread failed the same way. Answer it as skipped, which
+                // is also the truth the tutor should see. (In the in-flight turn a paused block
+                // stays open: the resubmit supplies its answer.)
+                results.push({ type: 'tool-result', toolCallId: part.toolCallId, toolName, output: UNANSWERED });
               }
             }
           }

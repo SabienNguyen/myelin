@@ -518,7 +518,7 @@ offline, in a few seconds, with no secrets. `npm run eval` runs only that direct
 | E7 | Start fresh: archive, carry-over, and a fresh transcript whose system prompt carries it |
 | E8 | a long thread compacts once, stays under budget, and replays the stored block unchanged |
 | E9 | consecutive turns send identical tools and system with `cache_control` on the expected blocks, and the second reads the first's prefix |
-| E10 | a block left unanswered when the learner moves on (known failure, see below) |
+| E10 | a block left unanswered when the learner moves on: the next turns are answered, and the tutor is told the block was skipped |
 
 **What the simulator refuses.** An unknown field or an empty content array or text block; a first
 message that is not the user's; a `tool_use` without a `tool_result` first in the next user message
@@ -532,10 +532,10 @@ final assistant message (prefill); and, for the models configured as refusing, a
 `tool_choice`. Earlier turns may omit their thinking, as the real API allows. A request the script
 does not cover is answered 400 and logged, and `sim.assertClean()` fails the scenario.
 
-**Known failures.** `it.fails` marks a scenario that reproduces a bug nobody has fixed (E10 today; E2 and E2b were
-until interleaved-server-tools landed). Each has a pin test next to it that fails if the scenario breaks for any reason other than
-that exact provider 400, so a typo in a script cannot hide behind `it.fails`. When the fix lands,
-change `it.fails` to `it` and delete the pin.
+**Known failures.** When a scenario reproduces a bug nobody has fixed yet, mark it `it.fails` and put a
+pin test next to it that fails if the scenario breaks for any reason other than that exact
+provider 400, so a typo in a script cannot hide behind `it.fails`. When the fix lands, change
+`it.fails` to `it` and delete the pin. (E2, E2b and E10 started this way; all three pass now.)
 
 **Adding a scenario.** Create `tests/evals/<name>.eval.test.ts`. In `beforeAll`, `createWorld()` (one
 Engram child and temp vault per file); in a test, `const s = await world.scenario({ models: {...} }).start()`,
