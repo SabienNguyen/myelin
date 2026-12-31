@@ -5,10 +5,13 @@
 // flag and the field's whole disclosure is placeholder "saved".
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { TopbarStatus } from '../../src/client/components/TopbarStatus.js';
+import { TopbarStatus, modelSuggestions, STATIC_MODEL_IDS } from '../../src/client/components/TopbarStatus.js';
 
 type EnvOverrides = Partial<Record<string, object>>;
-type Available = { ollama?: string[]; openaiCompat?: string[] };
+type Available = {
+  ollama?: string[]; openaiCompat?: string[];
+  anthropic?: { id: string; name?: string }[]; openrouter?: { id: string; name?: string }[];
+};
 function modelsState(
   env: EnvOverrides = {}, roles: Record<string, string> = {}, available: Available = {},
   windows: Record<string, number> = {}, overrideRoles: string[] = [],
@@ -46,7 +49,7 @@ function stubFetch(
   apiKeyPut: { ok: boolean; body: object } = { ok: true, body: {} },
 ) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const u = String(url);
+    const u = String(url).replace(/\?openrouter=1$/, '');
     if (u.endsWith('/api/setup/api-key')) return { ok: apiKeyPut.ok, json: async () => apiKeyPut.body };
     const body = u.endsWith('/api/status') ? { student: 'e2e', tutor: 'claude-sonnet-5' }
       : u.endsWith('/api/setup/models') ? (init?.method === 'PUT' ? putResponse : state)
@@ -287,7 +290,7 @@ describe('ModelsMenu — the tutor badge opens the model configuration dialog', 
 describe('ModelsMenu — a failed dialog-open read must not leave Save clickable', () => {
   function stubFailingModelsRead() {
     const fetchMock = vi.fn(async (url: string) => {
-      const u = String(url);
+      const u = String(url).replace(/\?openrouter=1$/, '');
       if (u.endsWith('/api/setup/models')) throw new TypeError('fetch failed');
       const body = u.endsWith('/api/status') ? { student: 'e2e', tutor: 'claude-sonnet-5' }
         : u.endsWith('/api/usage') ? emptyUsage
@@ -310,7 +313,7 @@ describe('ModelsMenu — a failed dialog-open read must not leave Save clickable
   it('a successful open, then a failed local-getter refresh, disables Save and does not print "ready"', async () => {
     let modelsReads = 0;
     const fetchMock = vi.fn(async (url: string) => {
-      const u = String(url);
+      const u = String(url).replace(/\?openrouter=1$/, '');
       if (u.endsWith('/api/setup/models')) {
         modelsReads += 1;
         // First read (dialog open) succeeds; configureLocal's refresh (the second) fails.
@@ -351,7 +354,25 @@ describe('ModelsMenu — live discovery', () => {
     expect(options).toContain('qwen3:8b');
     expect(options).toContain('llama3.1:8b');
     expect(options).toContain('mistralai/mistral-7b');
-    expect(options).toContain('claude-sonnet-5'); // the static entries stay
+    expect(options).toContain('claude-sonnet-5-6'); // the static entries stay
+  });
+
+  it('live Anthropic and OpenRouter lists lead their datalists, with the provider\'s display names', async () => {
+    const fetchMock = stubFetch(modelsState({}, {}, {
+      anthropic: [{ id: 'claude-sonnet-5-7', name: 'Claude Sonnet 5.7' }, { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' }],
+      openrouter: [{ id: 'vendor/new-model', name: 'Vendor: New Model' }],
+    }));
+    await openPopover();
+    await waitFor(() => expect(document.querySelector('#model-id-list-anthropic option[value="claude-sonnet-5-7"]')).toBeTruthy());
+    const anthropic = [...document.querySelectorAll('#model-id-list-anthropic option')] as HTMLOptionElement[];
+    expect(anthropic.map((o) => o.value).slice(0, 2)).toEqual(['claude-sonnet-5-7', 'claude-sonnet-5-6']);
+    expect(anthropic[0].getAttribute('label')).toBe('Claude Sonnet 5.7');
+    expect(anthropic.map((o) => o.value).filter((v) => v === 'claude-sonnet-5-6')).toHaveLength(1); // not repeated from the static list
+    const router = [...document.querySelectorAll('#model-id-list-openrouter option')] as HTMLOptionElement[];
+    expect(router[0].value).toBe('vendor/new-model');
+    expect(router[0].getAttribute('label')).toBe('Vendor: New Model');
+    // The popover is the surface that asks for the OpenRouter catalog.
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/setup/models?openrouter=1')).toBe(true);
   });
 
   it('an installed-locally chip fills the last-focused role input, nothing else', async () => {
@@ -437,7 +458,7 @@ describe('ModelsMenu — live discovery', () => {
     // pull is a server-side background job now: POST accepts, GET /pulls reports it done.
     let pulled = false;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url);
+      const u = String(url).replace(/\?openrouter=1$/, '');
       if (u.endsWith('/api/setup/models/pulls')) {
         return {
           ok: true,
@@ -466,5 +487,36 @@ describe('ModelsMenu — live discovery', () => {
     expect((screen.getByLabelText(r + ' provider') as HTMLSelectElement).value).toBe('ollama');
     }
     expect((screen.getByLabelText('compile') as HTMLInputElement).value).toBe('claude-sonnet-5'); // preset leaves compile
+  });
+});
+
+describe('modelSuggestions', () => {
+  it('with nothing discovered, offers the static ids by provider, Anthropic ones labelled', () => {
+    const s = modelSuggestions({});
+    expect(s.anthropic.slice(0, 3)).toEqual([
+      { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
+      { id: 'claude-opus-5-6', label: 'Opus 5.6' },
+      { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+    ]);
+    expect(s.anthropic.map((m) => m.id)).toEqual(expect.arrayContaining(['claude-opus-5-5', 'claude-haiku-5-5']));
+    expect(s.openai).toEqual([]);
+    expect(s.openrouter.map((m) => m.id)).toContain('openrouter/free');
+  });
+
+  it('puts discovered ids first, keeps the discovered name, and never lists an id twice', () => {
+    const s = modelSuggestions({
+      anthropic: [{ id: 'claude-opus-5-6', name: 'Claude Opus 5.6' }, { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' }],
+      ollama: ['llama3.1:8b', 'qwen3:8b'],
+    });
+    expect(s.anthropic[0]).toEqual({ id: 'claude-opus-5-6', label: 'Claude Opus 5.6' });
+    expect(s.anthropic[1].id).toBe('claude-fable-5-2');
+    const ids = s.anthropic.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(s.ollama.map((m) => m.id).slice(0, 2)).toEqual(['llama3.1:8b', 'qwen3:8b']);
+    expect(s.ollama.filter((m) => m.id === 'qwen3:8b')).toHaveLength(1);
+  });
+
+  it('keeps no superseded static ids', () => {
+    expect(STATIC_MODEL_IDS.some((id) => /gemini-2\.5|claude-sonnet-5$|haiku-4-5/.test(id))).toBe(false);
   });
 });
