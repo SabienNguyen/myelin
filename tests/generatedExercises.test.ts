@@ -332,8 +332,7 @@ describe('the function family (any-domain exercises)', () => {
       }),
     })).json();
     expect(run.pass).toBe(false);
-    // Cross-realm quirk: an Error minted inside the vm context fails the child's `instanceof
-    // Error` check, so the whole String(e) lands here — 'threw: Error: boom'. Fine for a learner.
+    // The actual carries String(e) — 'threw: Error: boom' — so the KIND of failure is visible.
     expect(run.results[0].actual).toContain('threw:');
     expect(run.results[0].actual).toContain('boom');
   });

@@ -3,7 +3,7 @@ import { useState } from 'react';
 /**
  * Comprehension before production — backlog item 4. Before the editor opens, the learner is shown
  * a real input from the suite and asked what the FINISHED function yields. The answer is graded
- * server-side (/api/gap/predict): the reference runs in the sandbox's killable child and only the
+ * server-side (/api/gap/predict): the reference runs inside the sandbox and only the
  * verdict comes back, so the expected output is not sitting in devtools waiting to be read.
  *
  * A gate, not a wall. Prediction records NO evidence — it is formative — so after two misses the

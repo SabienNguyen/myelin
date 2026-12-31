@@ -6,6 +6,7 @@
 // evaluation — so a `while (true) {}` inside the learner's async generator blocked the event loop,
 // the Promise.race timer never fired, and the WHOLE server (chat, grading, vault) hung. The tests
 // here pin the child-process answer to that, plus the two invariants carried over from the sidecar.
+// (The vm has since been replaced outright by a WebAssembly guest — see tests/sandboxEscape.test.ts.)
 
 import { describe, it, expect } from 'vitest';
 import { buildBuiltinGapRoutes, builtinLadderPayload } from '../src/server/gap/service.js';
