@@ -1,6 +1,6 @@
 // Renders a `data-aside` part (src/shared/aside.ts): the answer to a learner's "ask aside"
 // question, anchored to the tutor message it was asked about. Collapsed by default — same
-// pattern as .reasoning-part — because an aside is a side note, not the point of the message.
+// pattern as the activity timeline — because an aside is a side note, not the point of the message.
 import { RichMarkdown } from './RichMarkdown.js';
 import { MarkdownLink } from './MarkdownText.js';
 import { panelBus, wikiPreprocess } from '../lib/panelBus.js';
