@@ -470,6 +470,59 @@ describe('runLoop', () => {
     ]);
   });
 
+  it('echoes an interleaved web-search step in arrival order, server blocks in place', async () => {
+    // The owner's failing turn: one response ran thinking, two server web searches with thinking
+    // between them, then a client tool. Regrouping it as all-thinking/text/calls and dropping the
+    // server blocks made the next step 400 ("thinking blocks in the latest assistant message
+    // cannot be modified"); the transcript must match the stream block for block.
+    const results = [{ type: 'web_search_result', url: 'https://a.example', encrypted_content: 'enc1' }];
+    const { model, requests } = scriptedModel([
+      [
+        { type: 'thinking-start', id: '0' },
+        { type: 'thinking-end', id: '0', text: '', signature: 'sig_a' },
+        { type: 'text-start', id: '1' },
+        { type: 'text-delta', id: '1', text: 'Let me look.' },
+        { type: 'text-end', id: '1' },
+        { type: 'server-tool-call', toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'spacing effect' } },
+        { type: 'server-tool-result', toolCallId: 'srv_1', toolName: 'web_search', output: results },
+        { type: 'thinking-start', id: '4' },
+        { type: 'thinking-end', id: '4', text: '', signature: 'sig_b' },
+        { type: 'server-tool-call', toolCallId: 'srv_2', toolName: 'web_search', input: { query: 'retrieval practice' } },
+        { type: 'server-tool-result', toolCallId: 'srv_2', toolName: 'web_search', output: results },
+        { type: 'thinking-start', id: '7' },
+        { type: 'thinking-end', id: '7', text: '', signature: 'sig_c' },
+        { type: 'text-start', id: '8' },
+        { type: 'text-delta', id: '8', text: 'Reading one.' },
+        { type: 'text-end', id: '8' },
+        call('t1', 'lookup', { url: 'https://a.example' }),
+        finish('tool-calls'),
+      ],
+      [finish('stop')],
+    ]);
+    await runLoop({
+      model,
+      messages: START,
+      tools: [{ name: 'lookup', description: 'd', inputSchema: {}, execute: async () => 'page text' }],
+      serverTools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 8 }],
+      maxSteps: 5,
+    });
+    expect(requests[1].messages[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', text: '', signature: 'sig_a' },
+        { type: 'text', text: 'Let me look.' },
+        { type: 'server-tool-call', toolCallId: 'srv_1', toolName: 'web_search', input: { query: 'spacing effect' } },
+        { type: 'server-tool-result', toolCallId: 'srv_1', toolName: 'web_search', output: results },
+        { type: 'thinking', text: '', signature: 'sig_b' },
+        { type: 'server-tool-call', toolCallId: 'srv_2', toolName: 'web_search', input: { query: 'retrieval practice' } },
+        { type: 'server-tool-result', toolCallId: 'srv_2', toolName: 'web_search', output: results },
+        { type: 'thinking', text: '', signature: 'sig_c' },
+        { type: 'text', text: 'Reading one.' },
+        { type: 'tool-call', toolCallId: 't1', toolName: 'lookup', input: { url: 'https://a.example' } },
+      ],
+    });
+  });
+
   // A provider whose tool-call arguments do not parse (truncated at the output cap, or simply
   // malformed) used to throw inside the adapter's stream generator, before the call ever reached
   // this loop — so the whole turn died. These pin the recovery path instead.

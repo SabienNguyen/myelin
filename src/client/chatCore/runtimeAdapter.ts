@@ -7,7 +7,7 @@ import {
   useExternalStoreRuntime,
   type AppendMessage, type AssistantRuntime, type ThreadMessageLike,
 } from '@assistant-ui/react';
-import { getToolName, isDataUIPart, isToolUIPart, type UIMessage } from '../../shared/uiMessages.js';
+import { getToolName, isDataUIPart, isToolUIPart, PROVIDER_TURN, type UIMessage } from '../../shared/uiMessages.js';
 import { consumeWriteIntent } from '../lib/writeIntent.js';
 import { ChatStore } from './chatStore.js';
 
@@ -47,6 +47,9 @@ export function uiMessageToThreadMessage(message: UIMessage, error?: string): Th
         ...(part.state === 'output-error' ? { result: { error: part.errorText }, isError: true } : {}),
       });
     } else if (isDataUIPart(part)) {
+      // Provider resume plumbing (shared/uiMessages.ts PROVIDER_TURN): never rendered, and kept
+      // out of the content entirely so it can't split a run of working steps in the timeline.
+      if (part.type === `data-${PROVIDER_TURN}`) continue;
       content.push({ type: 'data', name: part.type.slice('data-'.length), data: part.data });
     } else if (part.type === 'file') {
       // Learner attachments (user messages only — the response stream never emits files).
