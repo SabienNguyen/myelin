@@ -10,6 +10,7 @@ import { FocusRail } from './components/FocusRail.js';
 import { FirstRun } from './components/FirstRun.js';
 import { AddMaterial } from './components/AddMaterial.js';
 import { CommandPalette } from './components/CommandPalette.js';
+import { StartFresh } from './components/StartFresh.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { WorkspaceSplitter } from './components/WorkspaceSplitter.js';
 import { panelBus } from './lib/panelBus.js';
@@ -27,6 +28,17 @@ export function App() {
   // docs/superpowers/specs/2026-07-31-one-mode-design.html and plans/2026-09-22-chat-first.md.
   const [mode, setMode] = useState('');
 
+  // "Start fresh" archived the chat server-side. Keying Runtime on this counter remounts it, which
+  // drops the chat store (messages, a stale recovery poll) and loads the now-empty thread. The
+  // sticky mode belonged to the archived chat. The status line tells a screen-reader user, who
+  // otherwise hears nothing change; it stays empty until the first reset.
+  const [chatKey, setChatKey] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
+  const handleFresh = useCallback(() => {
+    setMode('');
+    setChatKey((k) => k + 1);
+    setAnnouncement('Chat archived. A new chat has started.');
+  }, []);
   // Whether the vault has anything real to teach from. This used to pick a MODE (coldStartMode:
   // an empty vault opened in freeform, because teaching modes could not write and a newcomer's
   // first lesson "researched well, taught well, and then evaporated"). It is now just an input to
@@ -195,9 +207,11 @@ export function App() {
           not mount and invite a question. Renders `children` untouched once the key is in place. */}
       <FirstRun>
         <div className={appClass}>
+          <p className="visually-hidden" role="status">{announcement}</p>
           <header className="topbar">
             {brand}
             <CommandPalette />
+            <StartFresh onFresh={handleFresh} />
             <ThemeToggle />
             <TopbarStatus />
             {/* THE add entry point — one control for every kind of material (file, git URL, local
@@ -207,7 +221,7 @@ export function App() {
           {/* onSetMode: a /study-family command makes its mode sticky here (and /chat clears it)
               — the server only overrides the one turn the command rides; persistence is this
               state's job. */}
-          <Runtime mode={mode} emptyVault={emptyVault} onSetMode={setMode}>
+          <Runtime key={chatKey} mode={mode} emptyVault={emptyVault} onSetMode={setMode}>
             <main className={workspaceClass} style={workspaceStyle} ref={workspaceRef}>
               <div className="thread-column">
                 <FocusRail peek={peek} onTogglePeek={() => setPeek((p) => !p)} />

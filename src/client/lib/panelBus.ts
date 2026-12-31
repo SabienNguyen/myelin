@@ -14,7 +14,9 @@ export type PanelEvent =
   // subscriber, reusing the composer's own send path). PagePanel's "claim you know this" is the
   // emitter today; a bus event for the same reason as focusMode — nothing threads composer access
   // through SidePanel's props.
-  | { type: 'askTutor'; text: string };
+  | { type: 'askTutor'; text: string }
+  // Open the "Start fresh" confirmation (StartFresh.tsx) from another control — the palette's action.
+  | { type: 'startFresh' };
 
 type Fn = (e: PanelEvent) => void;
 const subs = new Set<Fn>();
@@ -26,6 +28,7 @@ export const panelBus = {
   setTab(tab: PanelTab) { this.emit({ type: 'setTab', tab }); },
   setFocusMode(on: boolean) { this.emit({ type: 'focusMode', on }); },
   askTutor(text: string) { this.emit({ type: 'askTutor', text }); },
+  startFresh() { this.emit({ type: 'startFresh' }); },
 };
 
 /** Segments a markdown string so a blanket text transform skips what must stay verbatim: fenced

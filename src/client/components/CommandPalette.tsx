@@ -8,9 +8,14 @@ import { getGraph } from '../lib/api.js';
 import { LEVEL_LABEL, asMasteryLevel } from '../lib/mastery.js';
 import { useDismissableDialog } from '../lib/useDismissableDialog.js';
 import { serializeHash } from '../lib/urlState.js';
+import { panelBus } from '../lib/panelBus.js';
 
 export type PaletteKind = 'action' | 'page';
-export interface PaletteItem { kind: PaletteKind; key: string; label: string; detail: string; href: string }
+export interface PaletteItem {
+  kind: PaletteKind; key: string; label: string; detail: string; href: string;
+  /** An action that is not a place: runs instead of navigating, and `href` is unused. */
+  run?: () => void;
+}
 
 const GROUP_LABEL: Record<PaletteKind, string> = { action: 'Actions', page: 'Pages' };
 // Actions rank last among equals: typing "gr" should find the page "Graph theory" before "Open the graph".
@@ -52,6 +57,7 @@ async function loadItems(): Promise<PaletteItem[]> {
   // The app's few verbs, as Raycast lists commands beside places. Each is still just a hash.
   const items: PaletteItem[] = [
     { kind: 'action', key: 'a:graph', label: 'Open the graph', detail: '', href: serializeHash({ tab: 'graph', pageSlug: null }) },
+    { kind: 'action', key: 'a:fresh', label: 'Start fresh', detail: 'archive this chat', href: '', run: () => panelBus.startFresh() },
     { kind: 'action', key: 'a:library', label: 'Open the library', detail: 'progress, reviews, sources', href: serializeHash({ tab: 'library', pageSlug: null }) },
   ];
   for (const n of (graph?.nodes ?? []) as any[]) {
@@ -116,7 +122,8 @@ export function CommandPalette() {
   function go(item: PaletteItem | undefined) {
     if (!item) return;
     setOpen(false);
-    location.hash = item.href;
+    if (item.run) item.run();
+    else location.hash = item.href;
   }
   function onInputKey(e: React.KeyboardEvent) {
     // The Enter that commits an IME composition picks the text, not a result.

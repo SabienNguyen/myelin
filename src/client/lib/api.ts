@@ -103,6 +103,25 @@ export const getStatus = () => getJson<any>('/api/status', 'the harness status')
 // conversation with real history saw a blank chat and no sign anything had gone wrong.
 export const getThread = (threadId: string) => getJson<any[]>(`/api/thread/${threadId}`, 'this conversation');
 
+/** Start fresh: the server archives the one chat and clears it (chatRoute.ts, archive.ts). Its own
+ *  error text wins — "a turn is still running" is something the learner can act on. */
+export async function startFresh(): Promise<{ archived: boolean }> {
+  const path = '/api/thread/reset';
+  let res: Response;
+  try {
+    res = await fetch(path, { method: 'POST' });
+  } catch {
+    throw new ApiError(path, 0, 'Can’t reach the harness — this chat is unchanged.');
+  }
+  const body = await res.json().catch(() => null) as { error?: unknown; archived?: unknown } | null;
+  if (!res.ok) {
+    throw new ApiError(path, res.status, typeof body?.error === 'string' && body.error
+      ? body.error
+      : `Couldn’t start fresh (${res.status}) — this chat is unchanged.`);
+  }
+  return { archived: body?.archived === true };
+}
+
 // The review queue (restRoutes.ts /api/due): pages already slipped or close to it, slipped first,
 // list capped — `total` is the count BEFORE the cap.
 export interface DueRow {

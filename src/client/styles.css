@@ -169,6 +169,21 @@ button.badge:hover { color: var(--text); }
 }
 .anki-down .statusdot { background: var(--text-muted); }
 
+/* ── Start fresh: archive the one chat (StartFresh.tsx) ─────────────────────────────────────── */
+.start-fresh { position: relative; display: flex; align-items: center; }
+.start-fresh-trigger { gap: 0.4rem; color: var(--text-muted); font-size: 0.85rem; }
+.start-fresh-trigger:hover { color: var(--text); }
+.start-fresh-panel {
+  position: absolute; top: calc(100% + 0.4rem); right: 0; z-index: 10;
+  width: min(21rem, calc(100vw - 1rem));
+  display: flex; flex-direction: column; gap: 0.6rem; padding: 0.85rem;
+  background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-shell); box-shadow: var(--shadow);
+}
+.start-fresh-panel h2 { margin: 0; font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; }
+.start-fresh-panel p { margin: 0; font-size: 0.88rem; color: var(--text); }
+.start-fresh-panel .panel-error { color: var(--bad); }
+.start-fresh-actions { display: flex; justify-content: flex-end; gap: 0.45rem; }
+
 /* ── Add material: the one entry point for files, repos, and folders ── */
 .add-material { position: relative; display: flex; align-items: center; gap: 0.6rem; }
 .add-material-panel {
@@ -3238,7 +3253,7 @@ a.cite-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1p
   .topbar { flex-wrap: nowrap; gap: 0.3rem; padding: 0.45rem 0.5rem; }
   .topbar h1 { font-size: 0.9rem; padding-left: 0.1rem; }
   .topbar h1 svg { flex: none; }
-  .add-material-label, .brand-word {
+  .add-material-label, .start-fresh-label, .brand-word {
     position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
   }
   .add-material-trigger { padding: 0.4rem 0.55rem; }
@@ -3247,6 +3262,8 @@ a.cite-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1p
   /* The one-row bar puts these triggers mid-screen, so a panel anchored to its own trigger ran off
      one edge or the other. Anchor both to the whole (position: relative) bar, as Add material does. */
   .models-menu { position: static; }
+  .start-fresh { position: static; }
+  .start-fresh-panel { top: calc(100% + 0.4rem); left: 0.5rem; right: 0.5rem; width: auto; }
   .models-panel { top: calc(100% + 0.4rem); left: 0.5rem; right: 0.5rem; width: auto; }
 }
 
