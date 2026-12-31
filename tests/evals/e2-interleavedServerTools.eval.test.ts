@@ -7,14 +7,10 @@
 //   tool_use(client tool, caller)
 // and the API requires the next request to echo that assistant message block for block.
 //
-// KNOWN FAILURE on master, fixed on branch `interleaved-server-tools`: the loop rebuilds the
-// message as all thinking, then text, then tool calls, and drops every server block, so the second
-// request 400s with "`thinking` or `redacted_thinking` blocks in the latest `assistant` message
-// cannot be modified". The strict cases are `it.fails` so the suite stays green until the fix
-// lands; the pin test right below each one keeps them honest, because it fails if the scenario
-// breaks for any reason other than that 400.
-// TODO(interleaved-server-tools): when that branch merges, change `it.fails` to `it` in this file
-// and delete the pin tests.
+// Bug (d) was fixed on branch `interleaved-server-tools` (PR #69): the loop used to rebuild the
+// message as all thinking, then text, then tool calls and drop every server block, so the second
+// request 400ed with "`thinking` or `redacted_thinking` blocks in the latest `assistant` message
+// cannot be modified". These scenarios failed that way on master before the fix.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   programmaticSearch, reply, text, thinking, toolUse, type SimTurn,
@@ -25,7 +21,6 @@ let world: World;
 beforeAll(async () => { world = await createWorld(); }, 60_000);
 afterAll(async () => { await world.close(); });
 
-const MODIFIED = /`thinking` or `redacted_thinking` blocks in the latest `assistant` message cannot be modified/;
 const direct = { caller: { type: 'direct' } };
 
 /** The response the owner's turn produced: three rounds of thinking and programmatic search, a
@@ -49,7 +44,7 @@ async function plainToolLoop(s: Scenario): Promise<TurnResult> {
 }
 
 describe('E2 — interleaved thinking and programmatic web search, then a client tool', () => {
-  it.fails('continues the loop: the second request echoes the whole in-flight message and the turn ends in prose', async () => {
+  it('continues the loop: the second request echoes the whole in-flight message and the turn ends in prose', async () => {
     const s = await world.scenario().start();
     const turn = await plainToolLoop(s);
 
@@ -61,12 +56,6 @@ describe('E2 — interleaved thinking and programmatic web search, then a client
     s.sim.assertClean();
   }, 30_000);
 
-  it('pin: whatever else breaks, the only provider refusal is the "cannot be modified" 400', async () => {
-    const s = await world.scenario().start();
-    await plainToolLoop(s);
-    expect(s.sim.unscripted).toEqual([]);
-    for (const refusal of s.sim.rejections) expect(refusal).toMatch(MODIFIED);
-  }, 30_000);
 });
 
 // E2b: the same turn, but it ends by staging a block the learner answers, so the in-flight message
@@ -112,7 +101,7 @@ describe('E2b — a block staged after programmatic search, answered on resubmit
     reply([thinking('They are looking at it now.'), text('Notes are open beside the chat.')], { label: 'after open' }),
   ]);
 
-  it.fails('an ungraded block resumes the in-flight turn exactly, from the persisted thread', async () => {
+  it('an ungraded block resumes the in-flight turn exactly, from the persisted thread', async () => {
     const s = await world.scenario().start();
     const { staged, resumed } = await resume(s);
 
@@ -123,10 +112,4 @@ describe('E2b — a block staged after programmatic search, answered on resubmit
     s.sim.assertClean();
   }, 30_000);
 
-  it('pin: the only provider refusal is the "cannot be modified" 400', async () => {
-    const s = await world.scenario().start();
-    await resume(s);
-    expect(s.sim.unscripted).toEqual([]);
-    for (const refusal of s.sim.rejections) expect(refusal).toMatch(MODIFIED);
-  }, 30_000);
 });

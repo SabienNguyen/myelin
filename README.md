@@ -532,8 +532,8 @@ final assistant message (prefill); and, for the models configured as refusing, a
 `tool_choice`. Earlier turns may omit their thinking, as the real API allows. A request the script
 does not cover is answered 400 and logged, and `sim.assertClean()` fails the scenario.
 
-**Known failures.** `it.fails` marks a scenario that reproduces a bug nobody has fixed (E2, E2b and
-E10 today). Each has a pin test next to it that fails if the scenario breaks for any reason other than
+**Known failures.** `it.fails` marks a scenario that reproduces a bug nobody has fixed (E10 today; E2 and E2b were
+until interleaved-server-tools landed). Each has a pin test next to it that fails if the scenario breaks for any reason other than
 that exact provider 400, so a typo in a script cannot hide behind `it.fails`. When the fix lands,
 change `it.fails` to `it` and delete the pin.
 
