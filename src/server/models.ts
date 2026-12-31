@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import {
   anthropicModel, openaiCompatModel, openaiResponsesModel, type ChatModel, type ChatRequest,
 } from './llm/index.js';
+import { withForcedToolFallback } from './llm/forcedToolFallback.js';
 import type { HarnessConfig, ModelRole } from './config.js';
 
 // The three model routes resolved onto the first-party ChatModel. Env vars are read PER CALL, not
@@ -141,5 +142,5 @@ export function chatModelFor(role: ModelRole, cfg: HarnessConfig): ChatModel {
   // the setup panel at runtime takes effect on the next turn with no restart. Passing
   // `process.env.ANTHROPIC_API_KEY ?? 'unset'` here — as a predecessor of this code did — froze
   // whatever was set at module load, which made the first-run flow impossible to fix without one.
-  return wrap(anthropicModel({ modelId }));
+  return wrap(withForcedToolFallback(anthropicModel({ modelId }), modelId));
 }

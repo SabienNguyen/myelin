@@ -126,8 +126,8 @@ describe('FirstRun — two ways through the gate', () => {
     const put = mock.mock.calls.find(([u, i]) => String(u).endsWith('/api/setup/models') && i?.method === 'PUT');
     const body = JSON.parse(String(put?.[1]?.body));
     expect(body.models).toEqual({
-      tutor: 'claude-sonnet-5', grader: 'claude-haiku-4-5', quiz_gen: 'claude-sonnet-5',
-      card_gen: 'claude-haiku-4-5', compile: 'claude-sonnet-5',
+      tutor: 'claude-sonnet-5-6', grader: 'claude-haiku-5-5', quiz_gen: 'claude-sonnet-5-6',
+      card_gen: 'claude-haiku-5-5', compile: 'claude-sonnet-5-6',
     });
   });
   it('blocked state offers the Anthropic key AND the local/compat model path', async () => {

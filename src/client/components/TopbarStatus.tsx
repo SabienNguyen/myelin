@@ -28,11 +28,14 @@ const ROUTES: [string, string][] = [
  * own name. What they actually want to know is which model and whose bill.
  */
 export function modelLabel(id: string): { name: string; how: string } {
-  const pretty = (m: string) => m
-    .replace(/^claude-/, '')
-    .replace(/-(\d)-(\d)$/, ' $1.$2')     // haiku-4-5 -> haiku 4.5
-    .replace(/-(\d+)$/, ' $1')             // sonnet-5   -> sonnet 5
-    .replace(/^(.)/, (c) => c.toUpperCase());
+  const cap = (w: string) => w.replace(/^(.)/, (c) => c.toUpperCase());
+  const pretty = (m: string) => {
+    // A dated snapshot (claude-haiku-4-5-20251001) names the same model as its alias.
+    const bare = m.replace(/^claude-/, '').replace(/-\d{8}$/, '');
+    // family-major[-minor]: sonnet-5-6 -> Sonnet 5.6, haiku-4-5 -> Haiku 4.5, opus-5 -> Opus 5
+    const v = /^([a-z]+)-(\d+)(?:-(\d+))?$/.exec(bare);
+    return v ? `${cap(v[1])} ${v[2]}${v[3] ? `.${v[3]}` : ''}` : cap(bare);
+  };
   // The openai: route needed its own entry, not the Anthropic fallthrough: the badge exists to
   // answer "which model, and whose bill", and it was naming the wrong vendor for every
   // OpenAI-compatible model. The id is shown verbatim too — `pretty()` title-cases and rewrites
@@ -227,6 +230,8 @@ function routedModel(provider: Provider, model: string): string {
   return provider === 'anthropic' ? model : `${provider}:${model}`;
 }
 
+const MODELS_URL = '/api/setup/models?openrouter=1';
+
 const ROLE_ORDER = ['tutor', 'grader', 'card_gen', 'compile'] as const;
 type RoleName = typeof ROLE_ORDER[number];
 const URL_FIELDS = [
@@ -246,7 +251,13 @@ type EnvKey = (typeof URL_FIELDS | typeof KEY_FIELDS)[number]['key'];
 
 /** What the endpoints report as installed/served, discovered fresh on every dialog open (GET only —
  * the PUT response carries no `available`, so a save keeps the last discovery). */
-type Available = { ollama?: string[]; openaiCompat?: string[] };
+type Discovered = { id: string; name?: string };
+type Available = {
+  ollama?: string[]; openaiCompat?: string[];
+  // Live lists, newest first (modelDiscovery.ts). Absent when the provider has no key, was
+  // unreachable, or (openrouter) the dialog has not asked for the public catalog.
+  anthropic?: Discovered[]; oai?: Discovered[]; openrouter?: Discovered[]; groq?: Discovered[];
+};
 
 type ModelsState = {
   roles: Record<string, {
@@ -260,21 +271,43 @@ type ModelsState = {
   available?: Available;
 };
 
-/** The datalist's evergreen suggestions; discovered ids join them, minus duplicates. */
-const STATIC_MODEL_IDS = [
-  'claude-sonnet-5', 'claude-haiku-4-5', 'claude-opus-5',
-  'ollama:qwen2.5-coder:14b', 'openai:deepseek/deepseek-chat', 'openai:gemini/gemini-2.5-flash',
- 'openrouter:openrouter/free', 'groq:openai/gpt-oss-120b', 'groq:llama-3.3-70b-versatile',
+/** The datalist's evergreen suggestions, shown after whatever the provider reports live and when it
+ *  reports nothing (no key yet, offline). Every id was read off a provider's own list: the Anthropic
+ *  ones from GET /v1/models, the OpenRouter ones (and the oai: ones, which mirror OpenAI's ids) from
+ *  OpenRouter's public catalog. Groq's two are unchanged and unchecked — Groq lists models only
+ *  behind a key. The openai: compat route has no static entries: whatever its endpoint serves is
+ *  discovered, and a guessed id would be wrong for most endpoints. */
+export const STATIC_MODEL_IDS = [
+  'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5',
+  'oai:gpt-6-luna', 'oai:gpt-6.3-astra',
+  'openrouter:openrouter/free', 'openrouter:anthropic/claude-sonnet-5.6', 'openrouter:openai/gpt-6.3-astra',
+  'openrouter:google/gemini-4-neon', 'openrouter:deepseek/deepseek-v4-pro', 'openrouter:x-ai/grok-4.7',
+  'groq:openai/gpt-oss-120b', 'groq:llama-3.3-70b-versatile',
+  'ollama:qwen3:8b', 'ollama:gpt-oss:20b',
 ];
 
-/** Discovered models as routable ids: `ollama:<name>` / `openai:<id>`, deduped against the static
- * suggestions (an installed model that IS a static entry must not appear twice). */
-export function discoveredModelIds(available: Available): string[] {
-  const ids = [
-    ...(available.ollama ?? []).map((m) => `ollama:${m}`),
-    ...(available.openaiCompat ?? []).map((m) => `openai:${m}`),
-  ];
-  return ids.filter((v, i) => ids.indexOf(v) === i && !STATIC_MODEL_IDS.includes(v));
+export type Suggestion = { id: string; label?: string };
+
+/** One provider's datalist: what it reports live first (newest first, with its own display names),
+ *  then the static ids, deduped. A static Anthropic id with no live name is labelled the way the
+ *  badge would say it ('Sonnet 5.6'), so the list reads the same before and after a key is saved. */
+export function modelSuggestions(available: Available): Record<Provider, Suggestion[]> {
+  const live: Record<Provider, Suggestion[]> = {
+    anthropic: (available.anthropic ?? []).map((m) => ({ id: m.id, label: m.name })),
+    oai: (available.oai ?? []).map((m) => ({ id: m.id, label: m.name })),
+    openrouter: (available.openrouter ?? []).map((m) => ({ id: m.id, label: m.name })),
+    groq: (available.groq ?? []).map((m) => ({ id: m.id, label: m.name })),
+    ollama: (available.ollama ?? []).map((id) => ({ id })),
+    openai: (available.openaiCompat ?? []).map((id) => ({ id })),
+  };
+  const out = {} as Record<Provider, Suggestion[]>;
+  for (const { id: provider } of PROVIDERS) {
+    const seen = new Set<string>();
+    const statics = STATIC_MODEL_IDS.map(splitModel).filter((m) => m.provider === provider)
+      .map((m) => ({ id: m.model, label: provider === 'anthropic' ? modelLabel(m.model).name : undefined }));
+    out[provider] = [...live[provider], ...statics].filter((m) => !seen.has(m.id) && seen.add(m.id));
+  }
+  return out;
 }
 
 /** The roles the local preset repoints. compile stays put: it writes the vault, so it keeps the
@@ -377,7 +410,8 @@ function ModelsMenu({ tutor, onSaved }: { tutor: string; onSaved: (tutor: string
       setLoadFailed(true);
       setNote({ text: 'could not load current models — reopen this to retry before saving', err: true });
     };
-    fetch('/api/setup/models').then(async (r) => {
+    // ?openrouter=1: this is the one surface that wants OpenRouter's public catalog in `available`.
+    fetch(MODELS_URL).then(async (r) => {
       const d = await r.json();
       if (!r.ok || !d?.roles || !d?.env) throw new Error(d?.error ?? `models state returned ${r.status}`);
       takeState(d as ModelsState);
@@ -469,6 +503,7 @@ function ModelsMenu({ tutor, onSaved }: { tutor: string; onSaved: (tutor: string
   const { name, how } = modelLabel(tutor);
   const usageRows = USAGE_ORDER.filter((r) => usage?.today?.[r]);
   const localModels = available.ollama ?? [];
+  const suggestions = modelSuggestions(available);
   // A stale pick (model uninstalled between opens) falls back to the first discovered model.
   const presetValue = presetPick && localModels.includes(presetPick) ? presetPick : localModels[0];
   const pointPresetAt = (ollamaTag: string) => {
@@ -482,7 +517,7 @@ function ModelsMenu({ tutor, onSaved }: { tutor: string; onSaved: (tutor: string
   // saved yet), so the preset must be applied AFTER the refresh or it would be clobbered straight
   // back to the current saved models.
   const configureLocal = async (ollamaTag: string) => {
-    const refreshed = await fetch('/api/setup/models').then((r) => r.json()).then((d) => { takeState(d); return true; })
+    const refreshed = await fetch(MODELS_URL).then((r) => r.json()).then((d) => { takeState(d); return true; })
       .catch(() => false);
     pointPresetAt(ollamaTag);
     if (!refreshed) {
@@ -515,7 +550,7 @@ function ModelsMenu({ tutor, onSaved }: { tutor: string; onSaved: (tutor: string
               tools; openai: stays the generic OpenAI-compatible endpoint (LM Studio, LiteLLM, a
               proxy), which needs its own base URL below. */}
           <span className="models-hint">
-            oai is OpenAI's own API (built-in web search, e.g. oai:gpt-5.1); OpenAI-compatible is
+            oai is OpenAI's own API (built-in web search, e.g. oai:gpt-6-luna); OpenAI-compatible is
             any other server that speaks the same wire (LM Studio, LiteLLM, a proxy) and needs a
             base URL.
           </span>
@@ -567,9 +602,7 @@ function ModelsMenu({ tutor, onSaved }: { tutor: string; onSaved: (tutor: string
           ))}
           {PROVIDERS.map((p) => (
             <datalist key={p.id} id={`model-id-list-${p.id}`}>
-              {[...STATIC_MODEL_IDS, ...discoveredModelIds(available)]
-                .map(splitModel).filter((m) => m.provider === p.id)
-                .map((m) => <option key={m.model} value={m.model} />)}
+              {suggestions[p.id].map((m) => <option key={m.id} value={m.id} label={m.label} />)}
             </datalist>
           ))}
           {/* The window is the only lever over compaction and the truncation warning, and it used

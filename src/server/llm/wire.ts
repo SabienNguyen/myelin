@@ -12,7 +12,7 @@ import {
   type UIMessage, type UIPart,
 } from '../../shared/uiMessages.js';
 import {
-  generateMessageId, MessageAssembler, type UiChunk, type UiFinishReason,
+  generateMessageId, MessageAssembler, turnFailed, type UiChunk, type UiFinishReason,
 } from '../../shared/uiMessageReducer.js';
 
 // Message assembly and the chunk vocabulary moved to src/shared/uiMessageReducer.ts (phase E1)
@@ -286,6 +286,39 @@ export function createUiStream(opts: CreateUiStreamOptions): Response {
   return new Response(stream, { headers: UI_STREAM_HEADERS });
 }
 
+/** The echo plumbing on a persisted reasoning part. This wire writes FLAT keys
+ * ({ signature } / { redactedData }), but history saved by the ai@6 stack this module replaced
+ * nests them per provider ({ anthropic: { signature } }). Reading only the flat shape dropped
+ * every older signature, and the Anthropic API then rejected the whole next turn with
+ * "thinking.signature: Field required". Flat wins when both are present. */
+export function echoMetadata(meta: Record<string, unknown> | undefined): { signature?: string; redactedData?: string } {
+  const nested = meta?.anthropic !== null && typeof meta?.anthropic === 'object'
+    ? meta.anthropic as Record<string, unknown> : {};
+  const pick = (key: string) => {
+    const flat = meta?.[key];
+    if (typeof flat === 'string') return flat;
+    const old = nested[key];
+    return typeof old === 'string' ? old : undefined;
+  };
+  const signature = pick('signature');
+  const redactedData = pick('redactedData');
+  return {
+    ...(signature !== undefined ? { signature } : {}),
+    ...(redactedData !== undefined ? { redactedData } : {}),
+  };
+}
+
+/** History saved by the ai@6 stack stores MCP (Engram) calls as `{ type: 'dynamic-tool',
+ * toolName, … }` rather than `tool-<name>`. Unconverted, every such call and its result vanished
+ * from the replay, which hid the model's own reads from it and split the thinking that preceded
+ * each call into a reshaped turn the Anthropic API rejects. Read as the tool part it always was. */
+function fromLegacyDynamicTool(part: UIPart): UIPart {
+  const legacy = part as unknown as { type: string; toolName?: unknown };
+  if (legacy.type !== 'dynamic-tool' || typeof legacy.toolName !== 'string') return part;
+  const { toolName, ...rest } = legacy;
+  return { ...rest, type: `tool-${toolName}` } as unknown as UIPart;
+}
+
 /** First-party replacement for the SDK's convertToModelMessages, matched to how session.ts
  * uses it: text parts become text, reasoning parts become thinking parts (signature restored
  * from providerMetadata), tool parts with results become assistant tool-call plus user
@@ -335,6 +368,11 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
         break;
       }
       case 'assistant': {
+        // A failed turn that is ONLY its closing note ("The tutor hit an error…") stays on screen
+        // but is not the tutor speaking: replayed, it reads to the model as its own earlier
+        // answer, and a run of retries stacks the same error text into every later prompt. A
+        // failed message that also holds real work (a block, tool calls) keeps all of it.
+        if (turnFailed(msg) && msg.parts.every((p) => p.type === 'text' || p.type === 'step-start')) break;
         let block: UIPart[] = [];
         const flush = () => {
           if (block.length === 0) return;
@@ -348,11 +386,11 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
               // in parts order, and the Anthropic wire rejects a resubmitted tool_use whose
               // preceding thinking block is missing while thinking is active. Mapped even with
               // empty text — a display-omitted block still carries a signature to echo.
-              const meta = part.providerMetadata ?? {};
+              const { signature, redactedData } = echoMetadata(part.providerMetadata);
               calls.push({
                 type: 'thinking', text: part.text,
-                ...(typeof meta.signature === 'string' ? { signature: meta.signature } : {}),
-                ...(typeof meta.redactedData === 'string' ? { redacted: { data: meta.redactedData } } : {}),
+                ...(signature !== undefined ? { signature } : {}),
+                ...(redactedData !== undefined ? { redacted: { data: redactedData } } : {}),
               });
             } else if (isToolUIPart(part)) {
               if (part.providerExecuted === true || part.state === 'input-streaming') continue;
@@ -374,7 +412,7 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
         };
         for (const part of msg.parts) {
           if (part.type === 'step-start') flush();
-          else block.push(part);
+          else block.push(fromLegacyDynamicTool(part));
         }
         flush();
         break;

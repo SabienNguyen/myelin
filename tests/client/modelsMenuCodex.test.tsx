@@ -15,7 +15,7 @@ function stubFetch(connected = false) {
     '/api/setup/codex/login': { url: 'https://auth.openai.com/codex/device', code: 'TEST-CODE' },
   };
   const fetched = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
-    const value = routes[String(url)];
+    const value = routes[String(url).replace(/\?openrouter=1$/, '')];
     if (!value) throw new Error(`unstubbed fetch ${url}`);
     return Response.json(value);
   });

@@ -210,7 +210,7 @@ Every `models.*.model` id is routed by prefix, so a config can freely mix routes
 
 | Prefix | Route | Auth |
 |---|---|---|
-| *plain id* (`claude-sonnet-5`) | Anthropic API | `ANTHROPIC_API_KEY` |
+| *plain id* (`claude-sonnet-5-6`) | Anthropic API | `ANTHROPIC_API_KEY` |
 | `ollama:qwen2.5-coder:14B` | local Ollama (OpenAI-compatible endpoint) | free, local; `OLLAMA_BASE_URL` to move it, `OLLAMA_API_KEY` only for a key-protected proxy |
 | `openai:deepseek/deepseek-chat` | any OpenAI-compatible provider | `OPENAI_COMPAT_BASE_URL` (required) + `OPENAI_COMPAT_API_KEY` |
 | `openrouter:openrouter/free` | OpenRouter, endpoint pinned — **the default** | `OPENROUTER_API_KEY` (a free key works) |
@@ -221,9 +221,13 @@ provider endpoints while the app runs — saves land in `settings.json` beside t
 and take effect on the next call. Precedence: defaults < `harness.config.json` < what you save
 in-app, except that a provider variable set in the real environment always beats a saved one.
 
-Installed models appear in the dialog automatically: opening it probes Ollama's tag list and the
-OpenAI-compatible endpoint's `/models`, so every model you've pulled is a pick, not an id typed
-from memory. Downloads run server-side: closing the dialog mid-pull costs nothing — keep using
+Available models appear in the dialog automatically, newest first, instead of from a list that
+goes stale: opening it asks Ollama for its tags and the OpenAI-compatible endpoint for its
+`/models`, and, when the key is saved, Anthropic (`/v1/models`, with display names such as
+"Claude Sonnet 5.6"), OpenAI (chat models only) and Groq. OpenRouter's public catalog is fetched
+too, but only when the dialog opens. Each list is cached for ten minutes and times out after five
+seconds; if a provider can't be reached the dialog falls back to a short built-in list and the
+server logs one line. Typing any id by hand always works. Downloads run server-side: closing the dialog mid-pull costs nothing — keep using
 the app, and reopening the dialog picks the running progress bar back up. A one-row local preset points the teaching roles (tutor, grader, quiz_gen, card_gen)
 at an installed model in one click — compile stays where it is, because compile writes the vault
 and belongs on the strongest model you have. Structured generations are
