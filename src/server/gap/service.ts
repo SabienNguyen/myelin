@@ -1,5 +1,6 @@
 // The built-in coding sandbox: /api/gap/ladder and /api/gap/run served from THIS process, with
-// code execution in a killable child (runner.ts).
+// code execution behind the sandbox (runner.ts for JS, exec.ts for whole programs — WebAssembly
+// guests or hardened Docker, never the host).
 //
 // This exists because an early design routed code exercises through a separate external the-gap
 // service, absent by default — for most of this app's life that meant a fresh install had no way
@@ -355,7 +356,7 @@ export function buildBuiltinGapRoutes(opts: BuiltinGapOpts = {}) {
    * Predict-the-output, graded server-side — comprehension before production.
    *
    * The learner is shown a case's INPUT and asked what the finished function yields, before they
-   * write it. The reference runs HERE, in the same killable child as every other run, and only the
+   * write it. The reference runs HERE, in the same sandbox as every other run, and only the
    * verdict returns — the expected output never reaches the client until the learner has missed
    * twice, at which point it is teaching material rather than an answer key (predictions carry no
    * evidence, so there is nothing to launder).

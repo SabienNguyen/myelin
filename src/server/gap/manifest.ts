@@ -2,7 +2,7 @@
 // describes") graded by MECHANICAL assertions over the parsed YAML.
 //
 // Why this needs no child process: the other two families execute learner CODE, and code gets the
-// killable child. A manifest is DATA — grading it is parse-then-inspect, with nothing to run, so
+// sandbox. A manifest is DATA — grading it is parse-then-inspect, with nothing to run, so
 // it happens right here in the server process. js-yaml's default schema never constructs
 // functions or arbitrary objects, and yaml.loadAll with no custom types is safe on hostile input.
 //

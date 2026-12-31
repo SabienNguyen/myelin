@@ -7,6 +7,8 @@ export default defineConfig({
     // of @vitest/expect, which fails on a jest-matchers global collision.
     include: ['tests/**/*.test.{ts,tsx}'],
     setupFiles: ['tests/setup/isolateConfig.ts'],
+    // The Python sandbox's interpreter is fetched, not committed; see the file for why this is safe offline.
+    globalSetup: ['tests/setup/pythonWasiAssets.ts'],
     environmentMatchGlobs: [['tests/client/**', 'jsdom'], ['**', 'node']],
     // Node 26 makes `localStorage` an own property of globalThis (a getter that reads as
     // undefined unless --localstorage-file is passed) even when nobody ever passes

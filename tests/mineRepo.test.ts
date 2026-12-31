@@ -190,7 +190,10 @@ describe('mineRepoBuiltin', () => {
     expect((ex.cases[0] as any).stdin).toBe('[[10,20],0.1]');
     // Mined provenance travels: the review card keys "mined from your repo" copy off this prefix.
     expect(ex.generatedBy.startsWith('repo-miner (')).toBe(true);
-  });
+    // Explicit timeout: qualification plus three gates is ~17 real sandbox children (a CPython-WASI
+    // job is ~150 ms each when idle), which crosses vitest's 5s default once the full suite loads
+    // the machine — it timed out there while taking ~2.5s alone.
+  }, 30_000);
 
   it('a model that returns garbage for one candidate does not sink the pass', async () => {
     writeFileSync(join(repo, 'util.js'), CLAMP);

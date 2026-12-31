@@ -92,11 +92,13 @@ the tutor which material to draw on first. Open them from **Notebooks** in the t
   one-click fixes) *and* a model rubric on the argument — with a one-click revise round, and a
   built-in
   **code sandbox**: exercise ladders, generated exercises
-  behind a review gate, and whole-program judging in ten runtimes (node, TypeScript, python3,
-  bash, ruby, sqlite, C, Rust, CUDA where a toolkit exists; Go/Java via Docker) plus
-  compose-backed service environments (redis, postgres).
+  (verified by mechanical gates and served at once — there is no approval click), and
+  whole-program judging in ten runtimes. node and python3 run in a built-in WebAssembly sandbox
+  with nothing to install; bash, ruby, sqlite, TypeScript, C, Rust, CUDA, Go and Java run only in
+  a hardened Docker container, and are reported unavailable (with the reason) when Docker or the
+  image is missing. See [The coding sandbox](#the-coding-sandbox).
 - **Your material is the curriculum.** One *Add material* control ingests books and papers
-  (PDF/EPUB/DOCX/MD), git repos (functions mined into exercises with your approval), YouTube
+  (PDF/EPUB/DOCX/MD), git repos (functions mined into exercises, qualified and verified inside the sandbox), YouTube
   lectures (the video's own captions become a timestamped, deep-linked transcript — needs
   `yt-dlp`, no video download), and problem sets or past exams — banked and drilled **verbatim**,
   never paraphrased. A source reader opens any artifact beside the conversation; select a passage
@@ -426,16 +428,37 @@ systemctl --user enable --now myelin
 ### The coding sandbox
 
 **Code exercises work out of the box.** The harness ships a built-in sandbox (`src/server/gap/`):
-an exercise ladder plus a grader that runs submissions in a spawned child process with a hard
-wall-clock kill — an unbounded loop in learner code dies at 6s instead of hanging the tutor.
-Nothing to install; the starter pattern page is seeded at boot, and the Library's *Practice*
-section lists each pattern you've touched with an owned/rented/new badge derived from the student
-model — the factory demo stays out of sight until the tutor assigns it or you ask for it.
+an exercise ladder plus a grader. The starter pattern page is seeded at boot, and the Library's
+*Practice* section lists each pattern you've touched with an owned/rented/new badge derived from
+the student model — the factory demo stays out of sight until the tutor assigns it or you ask
+for it.
 
-Repo-mining ("Add repo" in Library) authors more exercises the same way: it runs the built-in
-miner (`src/server/gap/mineRepo.ts`) over the checkout in-process, no external service to run or
-configure. The tutor UI is the one place to learn — the sandbox only serves ladders and runs
-tests for it.
+**Untrusted code never runs on your machine directly.** The code a learner writes, a model authors
+as a "reference solution", or a repo you add contains is all treated as hostile. It runs behind one
+of two boundaries (`src/server/gap/sandbox/`), and nothing runs when neither is available:
+
+| Runtimes | Where they run | Needs |
+|---|---|---|
+| JavaScript exercises, `node` programs | QuickJS compiled to WebAssembly, in a throwaway child process | nothing |
+| `python3` programs, repo-mining qualification of Python functions | CPython compiled to WASI, on an in-memory filesystem | `npm run bundle:python-wasi` (runs automatically before tests and `npm run dist`; downloads a pinned, SHA-256-checked 40 MB build) |
+| `bash`, `ruby`, `sqlite`, `typescript`, `c`, `rust`, `cuda`, `go`, `java` | A hardened Docker container: no network, read-only filesystem, no capabilities, memory/process caps | Docker running, and the image pulled (the runtime's status names the exact `docker pull`) |
+
+Inside the WebAssembly sandboxes the code has no network, no files outside its own in-memory
+scratch space, no environment variables (so no API keys), and cannot start a process; memory and
+time are capped, and a runaway program is killed. Two limits come with that: **Python is the
+standard library only** (no numpy, ctypes, zlib, sqlite3 or asyncio — an exercise that needs them
+fails verification rather than running somewhere less safe) and `node` programs get `fs`
+(stdin/stdout), `readline`, `util` and `os`, not the full module set; JavaScript runs on an
+interpreter (QuickJS), so it is slower than node and recursion stops at roughly 2,000 frames. A runtime whose boundary is
+missing — bash without Docker, on any OS — is shown as unavailable with the reason; it is never
+run directly instead. An OS-level sandbox that would let those runtimes run without Docker is
+planned, not shipped. Live-service environments (redis, postgres) are unavailable for now: the
+sandbox has no network for the program to reach them.
+
+The boundary is the sandbox, not a click. Exercises the tutor generates and functions mined from a
+repo ("Add repo" in Library; `src/server/gap/mineRepo.ts`) are verified by mechanical gates inside
+the sandbox and, if they pass, served immediately — there is no approval step. The tutor UI is the
+one place to learn — the sandbox only serves ladders and runs tests for it.
 
 ## Tests
 

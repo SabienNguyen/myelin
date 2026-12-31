@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { dockerCliEnv } from './sandbox/env.js';
 
 export interface EnvironmentSpec {
   id: string;
@@ -78,7 +79,8 @@ export interface EnvironmentStatus { id: string; available: boolean; reason?: st
 
 function probe(cmd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    // The docker CLI gets an allow-listed env, not process.env: it has no use for API keys.
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'], env: dockerCliEnv() });
     let stdout = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.on('error', () => resolve({ ok: false, stdout: '' }));
@@ -114,7 +116,7 @@ const UP_TIMEOUT_MS = 60_000;
 
 function runCompose(args: string[], cwd: string, timeoutMs = UP_TIMEOUT_MS): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn('docker', ['compose', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('docker', ['compose', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: dockerCliEnv() });
     let stdout = '';
     let stderr = '';
     let settled = false;

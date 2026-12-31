@@ -15,7 +15,8 @@
     "build": "vite build",
     "start": "tsx src/server/index.ts",
     "e2e": "playwright test",
-    "build:server": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs",
+    "build:server": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs && node scripts/bundle-python-wasi.mjs",
+    "bundle:python-wasi": "node scripts/bundle-python-wasi.mjs",
     "build:all": "npm run build && npm run build:server",
     "bundle:engram": "node scripts/bundle-engram.mjs",
     "weak:model": "node scripts/weak-model-server.mjs",
@@ -29,6 +30,7 @@
   "dependencies": {
     "@assistant-ui/react": "^0.14.26",
     "@assistant-ui/react-markdown": "^0.14.5",
+    "@bjorn3/browser_wasi_shim": "0.4.2",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.1",
@@ -38,6 +40,7 @@
     "@fontsource-variable/newsreader": "^5.2.10",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@hono/node-server": "^2.0.8",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@openai/codex": "0.154.0",
     "@phosphor-icons/react": "^2.1.10",
     "@tiptap/core": "3.29.2",
@@ -61,6 +64,7 @@
     "mermaid": "^11.16.0",
     "node-cron": "^4.6.0",
     "pitchy": "^4.1.0",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-markdown": "^10.1.0",
@@ -96,6 +100,7 @@
     "files": [
       "dist/**",
       "dist-server/**",
+      "vendor/python-wasi/**",
       "electron/**",
       "package.json"
     ],
@@ -126,7 +131,11 @@
     },
     "publish": null,
     "asarUnpack": [
-      "**/*.md"
+      "**/*.md",
+      "vendor/python-wasi/**",
+      "node_modules/quickjs-emscripten-core/**",
+      "node_modules/@jitl/**",
+      "node_modules/@bjorn3/**"
     ],
     "afterPack": "electron/afterPack.mjs",
     "afterSign": "electron/notarize.mjs"
