@@ -98,7 +98,10 @@ async function runPy(req) {
     new shim.PreopenDirectory('/lib', new Map([['python314.zip', new shim.File(stdlib, { readonly: true })]])),
     new shim.PreopenDirectory('/work', new Map([['main.py', new shim.File(enc.encode(req.job.code))]])),
   ];
-  const wasi = new shim.WASI(['python', '-I', '/work/main.py', ...req.job.args], req.guest.env, fds);
+  // debug:false is explicit because the shim treats an OMITTED option as "on": it then logs every
+  // path the guest opens (the "wasi: ..." lines) and formats every syscall's arguments, which is
+  // noise on a protocol channel and measurable time on every job.
+  const wasi = new shim.WASI(['python', '-I', '/work/main.py', ...req.job.args], req.guest.env, fds, { debug: false });
   const inst = await WebAssembly.instantiate(mod, { wasi_snapshot_preview1: wasi.wasiImport });
   let exitCode = 0;
   let trap;
