@@ -237,7 +237,7 @@ describe('GraphPanel — contextual mode (component)', () => {
   });
 
   it('seeds from a page already open in the URL at mount, before any panelBus event fires', async () => {
-    location.hash = '#/t/default/page/c';
+    location.hash = '#/page/c';
     render(<GraphPanel visible />);
     await screen.findByText(/around Topic C · 2 hops/i);
     expect(screen.getByText('Topic B')).not.toBeNull();
@@ -356,55 +356,32 @@ describe('GraphPanel — contextual-first perf (rendering scoped to subgraph)', 
 describe('GraphPanel — scopes and states', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = ''; });
 
-  // Calculus pages carry decay data (so a contextual seed is guessed from them); the thread's
-  // notebook is Probability.
+  // Calculus pages carry decay data, so a contextual seed is guessed from them.
   const vault = [
     { slug: 'limits', title: 'Limits', prereqs: [], deepens: [], mastery: { effective: 'practicing', days_left: 9, last_reinforced: new Date().toISOString() } },
     { slug: 'derivs', title: 'Derivatives', prereqs: ['limits'], deepens: [], mastery: null },
     { slug: 'independence', title: 'Independence', prereqs: [], deepens: [], mastery: null },
   ];
-  function stub(graph: unknown, topics: string[] | null) {
+  function stub(graph: unknown) {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/graph') {
         return graph instanceof Error ? Promise.reject(graph) : { ok: true, json: async () => ({ nodes: graph }) } as any;
-      }
-      if (url === '/api/thread/t1/notebook') return { ok: true, json: async () => (topics ? { id: 'nb', title: 'Probability' } : null) } as any;
-      if (url === '/api/notebooks/nb') {
-        return { ok: true, json: async () => ({
-          notebook: { id: 'nb', title: 'Probability' }, threads: [], sources: [], library: [],
-          topics: (topics ?? []).map((slug) => ({ slug, title: slug })),
-        }) } as any;
       }
       throw new Error(`unexpected fetch: ${url}`);
     }));
   }
 
-  it('opens a notebook conversation with no page open on its notebook, not a guessed subject', async () => {
-    location.hash = '#/t/t1';
-    stub(vault, ['independence']);
+  it('offers two scopes, this topic and the whole vault, and asks the server for nothing else', async () => {
+    location.hash = '#/graph';
+    stub(vault);
     render(<GraphPanel visible />);
-    const tab = await screen.findByRole('tab', { name: 'This notebook' });
-    expect(tab.getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByText(/Probability · 1 page/)).not.toBeNull();
-    expect(screen.queryByText('Limits')).toBeNull();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'This topic' }));
     await screen.findByText(/around Limits \(last studied\) · 2 hops/);
-  });
-
-  // A notebook whose only topic is a stub /api/graph hides: an empty scope read as an empty vault.
-  it('does not offer This notebook when none of its pages are in the graph', async () => {
-    location.hash = '#/t/t1';
-    stub(vault, ['untouched-stub']);
-    render(<GraphPanel visible />);
-    await screen.findByText(/around Limits \(last studied\)/);
-    expect(screen.queryByRole('tab', { name: 'This notebook' })).toBeNull();
-    expect(screen.getByRole('tab', { name: 'Whole vault' })).not.toBeNull();
-    expect(screen.queryByText(/Nothing in the graph yet/)).toBeNull();
+    const tabs = screen.getAllByRole('tab', { name: /.+/ }).map((t) => t.textContent);
+    expect(tabs).toEqual(['This topic', 'Whole vault']);
   });
 
   it('a failed first load says so, instead of calling a full vault empty', async () => {
-    stub(new TypeError('network down'), null);
+    stub(new TypeError('network down'));
     render(<GraphPanel visible />);
     await screen.findByText(/Can’t reach the harness/);
     expect(screen.queryByText(/Nothing in the graph yet/)).toBeNull();
@@ -412,7 +389,7 @@ describe('GraphPanel — scopes and states', () => {
   });
 
   it('names the mastery levels in the legend the way every other surface does', async () => {
-    stub(vault, null);
+    stub(vault);
     const { container } = render(<GraphPanel visible />);
     await screen.findByText(/around Limits/);
     const legend = container.querySelector('.graph-legend')!.textContent!;
@@ -426,7 +403,7 @@ describe('GraphPanel — scopes and states', () => {
       slug: `p${i}`, title: `Page ${i}`, prereqs: [], deepens: [],
       mastery: i === TOPIC_LIST_CAP + 40 ? { effective: 'mastered', slipped: true } : null,
     }));
-    stub(many, null);
+    stub(many);
     const { container } = render(<GraphPanel visible />);
     await screen.findByText(/open a page to focus the graph/);
     expect(container.querySelectorAll('.graph-topic-list li')).toHaveLength(TOPIC_LIST_CAP);

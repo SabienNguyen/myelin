@@ -7,7 +7,7 @@ import { StageSummary } from './StageSummary.js';
 import { ConversationPages } from './ConversationPages.js';
 import { getGraph } from '../lib/api.js';
 import { panelBus, type PanelTab } from '../lib/panelBus.js';
-import { parseHash, parseNotebookRoute, serializeHash } from '../lib/urlState.js';
+import { parseHash, serializeHash } from '../lib/urlState.js';
 import { GraphPanel } from './GraphPanel.js';
 import { LibraryPanel } from './LibraryPanel.js';
 import { PagePanel } from './PagePanel.js';
@@ -134,9 +134,8 @@ export function SidePanel({
   // session left the panel collapsed — mount-only, since the hashchange listener below only ever
   // sees CHANGES after this point. A hash that names only a TAB is not a deep link to content: it
   // still selects that tab (below), but the panel stays collapsed — SidePanel's own write-back
-  // effect puts a tab-naming hash in the URL on nearly every navigation, and <Runtime key={threadId}>
-  // remounts this component on every thread switch, so treating tabExplicit as "open" reopened a
-  // deliberately collapsed panel on almost every reload and thread switch.
+  // effect puts a tab-naming hash in the URL on nearly every navigation, so treating tabExplicit
+  // as "open" reopened a deliberately collapsed panel on almost every reload.
   useEffect(() => {
     if (parseHash(location.hash).pageSlug) onCollapsedChange(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,13 +161,11 @@ export function SidePanel({
     return () => { cancelled = true; };
   }, []);
 
-  // Deep-linking (T27): SidePanel owns the tab/page slice of the hash. It re-parses the
-  // current hash to preserve App's threadId slice, and only writes (via replaceState, so tab
-  // flips don't spam browser history) when the serialized result actually differs — otherwise
-  // this effect and the hashchange listener below would ping-pong.
+  // Deep-linking (T27): SidePanel owns the hash. It only writes (via replaceState, so tab flips
+  // don't spam browser history) when the serialized result actually differs — otherwise this
+  // effect and the hashchange listener below would ping-pong.
   useEffect(() => {
-    const current = parseHash(location.hash);
-    const nextHash = serializeHash({ threadId: current.threadId, tab, pageSlug });
+    const nextHash = serializeHash({ tab, pageSlug });
     if (nextHash !== location.hash) history.replaceState(null, '', nextHash);
   }, [tab, pageSlug]);
 
@@ -179,9 +176,6 @@ export function SidePanel({
 
   useEffect(() => {
     const onHashChange = () => {
-      // Leaving for the notebooks screens unmounts this panel. Reacting first would reset the tab
-      // and let the write-back effect above replace `#/notebooks` with a thread hash.
-      if (parseNotebookRoute(location.hash)) return;
       const parsed = parseHash(location.hash);
       tabTouchedRef.current = true;
       setTab(parsed.tab);

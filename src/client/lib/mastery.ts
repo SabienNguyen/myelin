@@ -1,5 +1,4 @@
-// One name per mastery level, for every surface that shows a level as words: notebook topic rows,
-// the Stage outline, the Page tab, the palette and the graph legend. The stored value stays
+// One name per mastery level, for every surface that shows a level as words: the Stage outline, the Page tab, the palette and the graph legend. The stored value stays
 // engram's ('exposed'); the learner reads "seen", which is true however much evidence came after.
 export type MasteryLevel = 'mastered' | 'practicing' | 'exposed' | 'unseen';
 

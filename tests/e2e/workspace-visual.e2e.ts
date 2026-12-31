@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 test.use({ baseURL: 'http://localhost:4174' });
 for (const colorScheme of ['dark', 'light'] as const) {
@@ -10,7 +11,8 @@ for (const colorScheme of ['dark', 'light'] as const) {
     // Anchored on global-setup's own hub page, not the boot-seeded 'stream-consumer' stub: /api/graph
     // hides an untouched built-in stub, so this spec only passed after gap-exercise.e2e.ts had
     // recorded evidence on it, and failed run alone — the same fix graph-contextual.e2e.ts got.
-    await page.goto(`/#/t/visual-${colorScheme}/page/stream-basics`);
+    await freshChat(page);
+    await page.goto('/#/page/stream-basics');
     await expect(page.locator('.page-panel h2')).toHaveText('Stream Basics');
     await page.getByRole('tab', {name:'graph', exact:true}).click();
     // sigma mounts SEVERAL layered canvases (edges/nodes/labels/hovers/mouse…) into .graph-canvas —

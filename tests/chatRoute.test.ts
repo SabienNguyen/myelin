@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // buildChatRoute pulls in session.ts (owned by a concurrent executor, spawns the real
-// Engram MCP session) — mock it so this test only exercises the thread-list/delete
-// routes added here, not the tutor agent loop. The mock records the mode respond() was called
+// Engram MCP session) — mock it so this test only exercises the route layer,
+// not the tutor agent loop. The mock records the mode respond() was called
 // with, so the writeUp-promotion test can assert what the route resolved.
 const seenModes: string[] = [];
 vi.mock('../src/server/session.js', () => ({
@@ -18,23 +18,9 @@ vi.mock('../src/server/session.js', () => ({
 }));
 
 const { buildChatRoute } = await import('../src/server/chatRoute.js');
-const { saveThread } = await import('../src/server/sessionStore.js');
-const { readStance, setStance } = await import('../src/server/stanceStore.js');
+const { readStance } = await import('../src/server/stanceStore.js');
 
 const makeCfg = (vault: string) => ({ vault, student: 'kid', models: { tutor: { model: 'claude-sonnet-5' } } } as any);
-
-describe('GET /api/threads', () => {
-  it('returns the vault thread list', async () => {
-    const vault = mkdtempSync(join(tmpdir(), 'lwh-chatroute-'));
-    saveThread(vault, 'abc123', [{ role: 'user', parts: [{ type: 'text', text: 'hi there' }] }]);
-    const app = buildChatRoute({} as any, makeCfg(vault));
-    const res = await app.request('/api/threads');
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toHaveLength(1);
-    expect(body[0]).toMatchObject({ id: 'abc123', title: 'hi there' });
-  });
-});
 
 describe('POST /api/chat — writeUp promotion', () => {
   it('promotes a teaching-mode turn to freeform when writeUp is set, leaving other turns alone', async () => {
@@ -110,30 +96,6 @@ describe('POST /api/chat — slash commands', () => {
     expect(readStance(vault, 'stancy')).toBe('advanced'); // …until the next stance command
   });
 });
-
-describe('DELETE /api/thread/:id', () => {
-  it('deletes a valid thread and returns 204, dropping its stance with it', async () => {
-    const vault = mkdtempSync(join(tmpdir(), 'lwh-chatroute-'));
-    saveThread(vault, 'gone', [{ role: 'user', parts: [] }]);
-    setStance(vault, 'gone', 'beginner');
-    setStance(vault, 'stays', 'advanced');
-    const app = buildChatRoute({} as any, makeCfg(vault));
-    const res = await app.request('/api/thread/gone', { method: 'DELETE' });
-    expect(res.status).toBe(204);
-    const list = await (await app.request('/api/threads')).json();
-    expect(list.some((t: any) => t.id === 'gone')).toBe(false);
-    expect(readStance(vault, 'gone')).toBeNull(); // a reused thread id must not inherit it
-    expect(readStance(vault, 'stays')).toBe('advanced');
-  });
-
-  it('rejects an invalid threadId rather than deleting arbitrary files', async () => {
-    const vault = mkdtempSync(join(tmpdir(), 'lwh-chatroute-'));
-    const app = buildChatRoute({} as any, makeCfg(vault));
-    const res = await app.request('/api/thread/bad.id.with.dots', { method: 'DELETE' });
-    expect(res.status).toBeGreaterThanOrEqual(400);
-  });
-});
-
 
 /**
  * The mode selector is gone: a request that sends no `mode` gets one derived from what the learner

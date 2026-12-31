@@ -1,6 +1,5 @@
-// The composer's unsent draft, per conversation. The composer unmounts on a reload, on a thread
-// switch and on every trip to the notebooks screen, and a typed /advanced chip plus a paragraph
-// went with it. sessionStorage, same reasoning as pendingAsk.ts: this tab only, gone with it.
+// The composer's unsent draft. The composer unmounts on a reload, and a typed /advanced chip plus a
+// paragraph went with it. sessionStorage rather than localStorage: this tab only, gone with it.
 // The value is the editor's own JSON doc, so a command chip comes back as a chip.
 import type { JSONContent } from '@tiptap/core';
 

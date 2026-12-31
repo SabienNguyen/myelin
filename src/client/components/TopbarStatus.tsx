@@ -124,7 +124,7 @@ function StudentSwitcher({ current, onSwitched }: { current: string; onSwitched:
     }
     const d = await res.json().catch(() => ({}));
     if (!res.ok) { setNote(d.error ?? 'could not switch'); return; }
-    // Every panel holds the previous learner's mastery (notebook cards, topic levels, the Stage,
+    // Every panel holds the previous learner's mastery (topic levels, the Stage,
     // the palette), so a switch reloads the app rather than repainting only this badge. A warning
     // stays on screen instead, since a reload would erase it.
     if (!d.warning) { location.reload(); return; }

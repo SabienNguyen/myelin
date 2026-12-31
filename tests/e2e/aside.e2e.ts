@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { freshChat } from './freshChat.js';
 
 /**
  * Inline asides end to end (docs/superpowers/plans/2026-09-22-inline-asides.md, A3), on the chat
@@ -15,8 +16,8 @@ import { join } from 'node:path';
 test.use({ baseURL: 'http://localhost:4178' });
 
 test('an aside answers under its message, survives reload, and the tutor hears about it at grading', async ({ page }) => {
-  const thread = `aside-${Date.now()}`;
-  await page.goto(`/#/t/${thread}`);
+  await freshChat(page);
+  await page.goto('/#/stage');
   const transcript = page.getByLabel('Conversation transcript');
 
   const first = page.waitForResponse((r) => r.url().endsWith('/api/chat'));

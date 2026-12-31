@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 // This file's dedicated backend+frontend pair (playwright.config.ts) serves on :4174/:4821 — same
 // pair gap-exercise.e2e.ts uses, and for the same reason: arbitrary navigation here never lands
@@ -21,7 +22,8 @@ test.describe('Graph tab — contextual scope', () => {
     // its context from the URL hash at mount (see GraphPanel.tsx's contextSeed useState
     // initializer), so switching to Graph afterward should show it already scoped, with no chat
     // turn or click needed to establish the "open page" signal.
-    await page.goto('/#/t/e2e-graph-ctx/page/stream-basics');
+    await freshChat(page);
+    await page.goto('/#/page/stream-basics');
     await expect(page.locator('.page-panel h2')).toHaveText('Stream Basics');
 
     await page.getByRole('tab', { name: 'graph' }).click();

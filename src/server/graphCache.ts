@@ -52,7 +52,7 @@ export function invalidateGraphCache(): void {
  */
 export async function getGraphCached(fetchGraph: () => Promise<GraphPayload>): Promise<GraphPayload> {
   if (!cached) {
-    // Callers that arrive while a cold fetch runs share it: a notebook view opens four panels that
+    // Callers that arrive while a cold fetch runs share it: the Graph, Page, Library and Stage panels
     // each GET /api/graph, and after every write_page they all missed and recomputed in parallel.
     // A fetch started before an invalidation is not shared, so no caller waits on a pre-write read.
     if (cold && cold.gen === generation) return cold.promise;

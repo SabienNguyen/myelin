@@ -1,7 +1,7 @@
 // The Stage's resting state: the pages this conversation has worked on, with where the learner
 // stands on each — a lesson outline that builds itself as the conversation goes (Khan Academy's
 // "in this lesson"), instead of a placeholder that says exercises will appear here. Which pages is
-// shared/topics.ts's reading, the same one a notebook's topics come from.
+// shared/topics.ts's reading, the same one the tutor's current topic comes from.
 import { useEffect, useMemo, useState } from 'react';
 import type { UIMessage } from '../../shared/uiMessages.js';
 import { pagesTouched } from '../../shared/topics.js';
@@ -52,7 +52,7 @@ export function ConversationPages({ messages, isRunning = false }: { messages: U
         {rows.map((r) => (
           <li key={r.slug}>
             <button type="button" onClick={() => panelBus.openPage(r.slug)}>
-              <span className={`nb-dot nb-level-${r.level}`} aria-hidden="true" />
+              <span className={`level-dot level-${r.level}`} aria-hidden="true" />
               <span className="stage-pages-title">{r.title}</span>
               <span className="stage-pages-level">{LEVEL_LABEL[r.level]}</span>
             </button>

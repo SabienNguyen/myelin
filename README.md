@@ -76,10 +76,26 @@ and decays it over time, so the picture moves down as well as up.
   <img src="docs/screenshots/graph.png" alt="The mastery graph after a real sitting" width="520">
 </p>
 
-**Notebooks keep a subject together.** A notebook holds one subject's conversations and the
-Library sources you pick for it. Its card shows what is due and how much of it you have proven, both
-worked out from your evidence every time you open it. A conversation started inside a notebook tells
-the tutor which material to draw on first. Open them from **Notebooks** in the top bar.
+**One continuous chat.** There is a single conversation, centred on your learning path, and it picks
+up where it left off every time you open the app. What you have learned lives in the knowledge graph
+and the review queue, not in a list of chats, so there is nothing to file or switch between. Earlier
+builds had notebooks and multiple conversations; both are gone from the app. Nothing on disk was
+deleted: `.harness/notebooks.json` and any extra `.harness/sessions/<id>.json` files stay where they
+were, unread. The one chat is `.harness/sessions/default.json`, the file every earlier build already
+used for its default conversation, and old `#/t/<id>/…` and `#/notebooks` links open it.
+
+**Start fresh, without losing the thread.** **Start fresh** (top bar, or the search box with
+`Ctrl/Cmd+K`) archives the chat and opens an empty one. Nothing is deleted: the transcript is copied
+byte for byte to `vault/.harness/archive/<timestamp>.json`, beside a `<timestamp>.md` that reads
+well in Obsidian (the summary first, then the conversation with each question, your answer and its
+grade) and the chat's stored compaction summaries. What you have proven stays in the knowledge graph;
+what the graph cannot hold (what you asked for, where a lesson stopped) is summarized into
+`vault/.harness/carryover.json`, and the tutor reads that summary at the top of the new chat. Each
+reset folds the previous summary into the next, so it survives several. The summary comes from the
+`compile` role, with a mechanical record of topics and open questions when no model is available. If
+you refer to something from before the reset that neither the graph nor the summary covers, the
+tutor can search the archived chats (`search_past_chats`, read-only). A reset is refused while a
+turn is running, and if any step fails the chat stays exactly as it was.
 
 ## Why it's different
 
@@ -476,7 +492,7 @@ The e2e suite spins up the real backend and a real Engram server (fake embedding
 fixture vaults) with the tutor replaced by a scripted model, then drives the built SPA with a real
 browser: the full tutor loop (quick_check → grade → evidence on disk), the whole coding flow
 (predict gate → editor → real tests → evidence), the exercise Help tab, the contextual graph,
-conversation history (restore, switch, APG keyboard menu), diagram labelling (an entity-escaped
+diagram labelling (an entity-escaped
 SVG, coincident pins, and a duplicate label — the three shapes a live tutor actually produced),
 and video ingest (a fake `yt-dlp` serves captions with no network). On a machine that ships a pinned Chromium:
 `PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium npm run e2e`.

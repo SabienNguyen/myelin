@@ -10,11 +10,19 @@ import type { HarnessConfig } from './config.js';
 import { isStudentName, readSettings, writeSettings } from './settings.js';
 import { getGraphCached, invalidateGraphCache, type GraphPayload } from './graphCache.js';
 import { readGoal, writeGoal, pathProgress } from './goalStore.js';
-import { isDue } from './notebookStore.js';
 import { appliedRoutesFor, missingLadder } from './appliedRoutes.js';
 import { readBank } from './courseBank.js';
 import { BUILTIN_PATTERN_SLUGS } from './seedPatternPages.js';
 import { readUsage } from './usageLedger.js';
+
+/** A page counts as due when its decay window has already closed (`slipped`) or closes within this
+ *  many days. */
+const DUE_SOON_DAYS = 5;
+
+export function isDue(m: { slipped?: boolean; days_left?: number | null } | undefined): boolean {
+  if (!m) return false;
+  return m.slipped === true || (typeof m.days_left === 'number' && m.days_left <= DUE_SOON_DAYS);
+}
 
 async function fetchGraph(lw: Engram, cfg: HarnessConfig): Promise<GraphPayload> {
   // Two calls for the whole vault, however large. The old shape — read_page plus a per-slug
@@ -518,7 +526,6 @@ export function buildRestRoutes(
     const CAP = 12;
     const state = await lw.call('get_student_state', { student: cfg.student }) as Record<string, any>;
     const entries = Object.entries(state)
-      // isDue is shared with the notebook cards, so a notebook's "3 due" and this queue agree.
       .filter(([, m]) => m && typeof m === 'object' && isDue(m))
       .map(([slug, m]) => ({
         slug,

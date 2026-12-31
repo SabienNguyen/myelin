@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 test.use({ baseURL: 'http://localhost:4174' });
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`workspace hierarchy and composer geometry (${colorScheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-    await page.goto(`/#/t/polish-${colorScheme}/stage`);
+    await freshChat(page);
+    await page.goto('/#/stage');
     // No stored preference: the panel starts collapsed as an icon rail.
     await page.getByRole('button', { name: 'Expand side panel' }).click();
     await expect(page.getByRole('heading', { name: 'stage' })).toBeVisible();

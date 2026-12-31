@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 // The sparse-graph pair (:4174) serves the fixture page this taps through to.
 test.use({ baseURL: 'http://localhost:4174', hasTouch: true });
@@ -10,7 +11,8 @@ test('tapping a graph node on a touch screen opens its page', async ({ page }) =
     { slug: 'stream-consumer', title: 'Consuming SSE token streams', prereqs: [], deepens: [], mastery: null },
   ] } }));
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/#/t/graph-touch/graph');
+  await freshChat(page);
+  await page.goto('/#/graph');
   // A tab-only hash keeps a freshly-collapsed panel collapsed — expand it onto the graph.
   await page.getByRole('button', { name: 'Expand side panel' }).click();
   const canvas = page.locator('.graph-canvas');

@@ -47,7 +47,7 @@ const SECTION = /<!-- when: (.+?) -->\n([\s\S]*?)<!-- end -->\n?/g;
  *  so the prompt stays one readable file, and a rule's condition sits beside the rule. A condition
  *  is `tool:<name>` or `fact:<name>` terms joined by `|` (any one suffices). An unknown term throws
  *  at build time: a typo that silently dropped a rule forever would bring its bug back unnoticed. */
-export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tutor'): string {
+export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tutor', carryover?: CarryoverNote): string {
   const source = promptSource(variant);
   return source.replace(SECTION, (_, condition: string, body: string) => {
     const holds = condition.split('|').map((t) => t.trim()).some((term) => {
@@ -56,8 +56,15 @@ export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tu
       return turn === undefined || (kind === 'tool' ? turn.tools : turn.facts).has(name);
     });
     return holds ? body : '';
-  });
+  }).replace('{{carryover}}', () => (carryover
+    ? `Previously in this chat (archived ${carryover.date})\n${carryover.summary}`
+    : 'Previously in this chat (archived <date>)\n<summary of the archived chat>'));
 }
+
+/** The summary of the chat the learner archived with "Start fresh" (archive.ts). It rides in the
+ *  system prompt, which makes it part of the cached prefix: it must be the same bytes on every
+ *  turn until the next reset, so nothing about the current turn may go into it. */
+export interface CarryoverNote { date: string; summary: string }
 
 /** Every condition term the prompt file uses — for the test that pins each `tool:` to a tool that
  *  really exists and each `fact:` to one session.ts really computes. */
@@ -91,8 +98,6 @@ export function buildBootstrapContext(a: {
   courseBank?: CourseProblem[];
   /** Free-text teaching-style preference from config (cfg.voice) — tone, pace, jargon level. */
   voice?: string;
-  /** The notebook this conversation is filed under (notebookStore.ts), when it is in one. */
-  notebook?: { title: string; sources: string[]; topics: string[] } | null;
 }): string {
   // A greeting carries no ask, so the mode framing must not read as one. Without this, "hi" on
   // a fresh thread met "Mode: LEARN. Teach the next suggested lesson." plus the suggestions
@@ -115,21 +120,6 @@ export function buildBootstrapContext(a: {
 vocabulary — it changes HOW you teach, never what counts as evidence.`] : []),
     `Student state: ${JSON.stringify(a.state)}`,
   ];
-
-  // A notebook is the learner saying "this conversation is about THIS material". Every mode gets
-  // it, chat included: it says where to look first, not what to teach, so it cannot become the
-  // forcing chat avoids. Topics are capped — a long-lived notebook can cover hundreds of pages,
-  // and the slug line below already grounds the ids that matter most.
-  if (a.notebook) {
-    const TOPIC_CAP = 30;
-    const shown = a.notebook.topics.slice(0, TOPIC_CAP).join(', ');
-    const more = a.notebook.topics.length > TOPIC_CAP ? ` (+${a.notebook.topics.length - TOPIC_CAP} more)` : '';
-    lines.push(`Notebook: this conversation is in the student's notebook "${a.notebook.title}". `
-      + `Its sources: ${a.notebook.sources.join('; ') || 'none yet'}. `
-      + `Pages it covers: ${shown ? shown + more : 'none yet'}. `
-      + 'When a question fits this material, ground the answer in these pages and sources first; '
-      + 'if the student goes somewhere else, follow them.');
-  }
 
   if (a.mode === 'chat') {
     // Chat is never forced toward what is due — the app surfaces suggestions, reviews and goals on

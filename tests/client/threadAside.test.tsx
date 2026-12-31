@@ -71,7 +71,7 @@ const ASSISTANT_TEXT = 'The derivative of x squared is two x, a fact worth sitti
 
 function stubFetchForThread(initial: UIMessage[], asideHandler: (body: any) => any) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === '/api/thread/test') return { ok: true, json: async () => initial } as any;
+    if (url === '/api/thread/default') return { ok: true, json: async () => initial } as any;
     if (url === '/api/aside') {
       const body = JSON.parse(String(init?.body ?? '{}'));
       return asideHandler(body);
@@ -83,7 +83,7 @@ function stubFetchForThread(initial: UIMessage[], asideHandler: (body: any) => a
 async function renderApp(initial: UIMessage[], asideHandler: (body: any) => any) {
   stubFetchForThread(initial, asideHandler);
   await act(async () => {
-    render(<Runtime mode="learn" threadId="test"><Thread /></Runtime>);
+    render(<Runtime mode="learn"><Thread /></Runtime>);
   });
   await waitFor(() => expect(screen.getByText(new RegExp(ASSISTANT_TEXT.slice(0, 20)))).not.toBeNull());
   // CommandEditor's Tiptap instance autofocuses itself once, asynchronously (immediatelyRender:
@@ -137,7 +137,7 @@ describe('inline asides — selection flow (real Thread wiring)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'submit' }));
 
     await waitFor(() => expect(asideBody).not.toBeNull());
-    expect(asideBody.threadId).toBe('test');
+    expect(asideBody.threadId).toBe('default');
     expect(asideBody.messageId).toBe('a1');
     expect(asideBody.question).toBe('why x squared specifically?');
     expect(asideBody.quote).toContain('derivative of x squa');

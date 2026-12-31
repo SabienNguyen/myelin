@@ -53,6 +53,7 @@ describe('condition terms are real', () => {
       ...session.buildFrontierTools().map((t) => t.name),
       'create_path', 'write_page', // engram's own, pinned by crossRepoContract.test.ts
       'web_search', 'read_url', // webTools.ts's own research tools, gated by search backend/provider
+      'search_past_chats', // archiveSearch.ts's, offered once an archive exists (startFresh.test.ts)
     ]);
   });
 
@@ -64,7 +65,7 @@ describe('condition terms are real', () => {
 
   it.each(['tutor', 'chat'] as const)('%s: every fact: is one turnFacts can produce', (variant) => {
     const everything = session.turnFacts({
-      tools: ['web_search'], mode: 'review', emptyVault: true, bankSize: 3, readingSource: true,
+      tools: ['web_search'], mode: 'review', emptyVault: true, bankSize: 3, readingSource: true, carryover: true,
       sources: [{ origin: { kind: 'video' } }],
       messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: "Run today's session, in this order:\n1. [new] vietnamese tones" }] }] as any,
     });
@@ -103,6 +104,8 @@ describe('each gate, both ways', () => {
     // Learn mode re-proves due pages too (rule 2), so any turn that can stage a probe carries it.
     ['2a-i transfer when staging', 'change the surface', turn(['quick_check']), turn(TEACH)],
     ['2b course bank', 'drilled VERBATIM', turn(TEACH, ['courseBank']), turn(TEACH)],
+    ['carry-over note', 'Previously in this chat', turn(TEACH, ['carryover']), turn(TEACH)],
+    ['recall rule', 'Use `search_past_chats` only when', turn(['search_past_chats']), turn(TEACH)],
     ['10b instrument', 'Match the instrument to the work', turn(['quick_check']), turn(TEACH)],
     ['10c produce', 'ends in something the learner produces', turn(['quick_check']), turn(TEACH)],
     ['11a apply', 'Make the learner APPLY', turn(['structured_check']), turn(['quick_check'])],

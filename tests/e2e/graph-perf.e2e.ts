@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 // Must match src/client/graph/positionStore.ts's POSITIONS_KEY — duplicated here rather than
 // imported because this spec runs under Playwright's own module loader, not Vite, and the two
@@ -188,7 +189,8 @@ test.describe('Graph performance — synthetic large vault', () => {
     // can't make settle detection below pass instantly on data it never actually laid out.
     await page.addInitScript((key) => { try { localStorage.removeItem(key); } catch { /* ignored: same fallback positionStore.ts itself takes for a blocked localStorage */ } }, POSITIONS_KEY);
 
-    await page.goto('/#/t/e2e-graph-perf/graph');
+    await freshChat(page);
+    await page.goto('/#/graph');
     // A tab-only hash keeps a freshly-collapsed panel collapsed — expand it onto the graph.
     await page.getByRole('button', { name: 'Expand side panel' }).click();
 

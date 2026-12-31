@@ -1,6 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import { buildBootstrapContext, buildInstructions } from '../src/server/prompt.js';
 
+describe('carry-over note in the system prompt', () => {
+  const note = { date: '2026-12-31', summary: 'Studied monads. $& stays literal.' };
+  const turnWith = (facts: string[]) => ({ tools: new Set<string>(), facts: new Set(facts) });
+  it.each(['tutor', 'chat'] as const)('%s: heads the prompt with the note when one exists, and with nothing otherwise', (variant) => {
+    const withNote = buildInstructions(turnWith(['carryover']), variant, note);
+    expect(withNote).toContain('Previously in this chat (archived 2026-12-31)\nStudied monads. $& stays literal.');
+    expect(withNote).not.toMatch(/\{\{carryover\}\}|<!--/);
+    const without = buildInstructions(turnWith([]), variant);
+    expect(without).not.toContain('Previously in this chat');
+    expect(without).not.toContain('{{carryover}}');
+  });
+  it('is the same bytes for the same note', () => {
+    expect(buildInstructions(turnWith(['carryover']), 'tutor', note)).toBe(buildInstructions(turnWith(['carryover']), 'tutor', { ...note }));
+  });
+});
+
 describe('prompt assembly', () => {
   it('instructions include the evidence rule', () => {
     expect(buildInstructions()).toMatch(/record_evidence/);
@@ -68,26 +84,12 @@ describe('prompt assembly', () => {
     expect(ctx).toMatch(/3\/3 pages known, complete/);
     expect(ctx).not.toMatch(/resume at/);
   });
-  it('names the notebook, its sources and the pages it covers, in chat as in teaching modes', () => {
-    for (const mode of ['chat', 'learn'] as const) {
-      const ctx = buildBootstrapContext({
-        ...base, mode,
-        notebook: { title: 'Calculus I', sources: ['Spivak, Calculus'], topics: ['limits', 'derivative'] },
-      });
-      expect(ctx).toMatch(/notebook "Calculus I"/);
-      expect(ctx).toMatch(/Its sources: Spivak, Calculus\./);
-      expect(ctx).toMatch(/Pages it covers: limits, derivative\./);
+  it('has no Notebook line in any mode: the one continuous chat is not filed under anything', () => {
+    for (const mode of ['chat', 'learn', 'quiz', 'freeform'] as const) {
+      const ctx = buildBootstrapContext({ ...base, mode });
+      expect(ctx).not.toMatch(/Notebook:/i);
+      expect(ctx).not.toMatch(/Pages it covers/);
     }
-  });
-  it('caps a long notebook topic list and says how many were left out', () => {
-    const topics = Array.from({ length: 35 }, (_, i) => `p${i}`);
-    const ctx = buildBootstrapContext({ ...base, notebook: { title: 'Big', sources: [], topics } });
-    expect(ctx).toMatch(/p29 \(\+5 more\)/);
-    expect(ctx).not.toMatch(/p30/);
-    expect(ctx).toMatch(/Its sources: none yet/);
-  });
-  it('says nothing about notebooks for a conversation outside one', () => {
-    expect(buildBootstrapContext({ ...base })).not.toMatch(/Notebook:/);
   });
   it('invites setting a goal when none is active', () => {
     const ctx = buildBootstrapContext({ ...base, goal: null });

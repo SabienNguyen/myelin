@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { freshChat } from './freshChat.js';
 
 /**
  * The video happy path, in a real browser: paste a YouTube URL into the single Add material
@@ -16,7 +17,8 @@ import { join } from 'node:path';
  * captions -> transcript on disk -> ledger row); compile outcomes are other tests' business.
  */
 test('a pasted YouTube URL becomes a timestamped transcript through Add material', async ({ page }) => {
-  await page.goto('/#/t/e2e-video-ingest');
+  await freshChat(page);
+  await page.goto('/#/stage');
   await page.getByRole('button', { name: /add material/i }).click();
   const dialog = page.getByRole('dialog', { name: /add material/i });
   await expect(dialog).toBeVisible();
@@ -56,7 +58,8 @@ test('a local markdown path through the same field becomes a chaptered book', as
   writeFileSync(notes,
     '# Field notes\n\n## Edges\nAn edge is where two habitats meet.\n\n## Corridors\nA corridor connects habitat patches.\n');
 
-  await page.goto('/#/t/e2e-path-ingest');
+  await freshChat(page);
+  await page.goto('/#/stage');
   await page.getByRole('button', { name: /add material/i }).click();
   const dialog = page.getByRole('dialog', { name: /add material/i });
   await page.getByLabel(/git url, a youtube link, or a local folder path/i).fill(notes);

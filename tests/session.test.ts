@@ -8,7 +8,6 @@ import {
   createTutorSession, guardMcpTools, isProgressQuestion, isSelectedPassage, relatedPattern,
   turnBlockTools,
 } from '../src/server/session.js';
-import { attachThread, createNotebook } from '../src/server/notebookStore.js';
 import { streamModel, turnsModel } from './mockModel.js';
 import { ENGRAM_SERVER, LW_REPO } from './lwRepo.js';
 import { readQueue } from '../src/server/queueStore.js';
@@ -161,24 +160,66 @@ describe('evidence guardrail', () => {
     expect(JSON.stringify(calls[0].messages)).toMatch(/SESSION CONTEXT/);
   }, 30_000);
 
+  // notebooks.json is left on disk by the one-chat change; a vault that still has one filing this
+  // very thread must read exactly like a vault without it.
+  it('ignores a leftover notebooks.json: the bootstrap carries no Notebook line', async () => {
+    mkdirSync(join(vault, '.harness'), { recursive: true });
+    writeFileSync(join(vault, '.harness', 'notebooks.json'), JSON.stringify([
+      { id: 'nb-old', title: 'Arithmetic drills', createdAt: '2026-01-01T00:00:00.000Z', threads: ['default'], sources: [] },
+    ]));
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model });
+    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'default')).text();
+    const sent = JSON.stringify(calls[0].messages);
+    expect(sent).toMatch(/SESSION CONTEXT/);
+    expect(sent).not.toMatch(/Notebook:/);
+    expect(sent).not.toMatch(/Arithmetic drills/);
+  });
+
+  // After Start fresh, the new chat's system prompt opens with the archived chat's summary. The
+  // system prompt is the head of the cached prefix, so it has to be identical on every turn of the
+  // chat: nothing about the turn may leak into it.
+  it('puts the carry-over in the system prompt, byte-identical on every turn, with recall on offer', async () => {
+    const v = mkdtempSync(join(tmpdir(), 'lwh-carry-'));
+    mkdirSync(join(v, 'pages'), { recursive: true });
+    mkdirSync(join(v, '.harness', 'archive'), { recursive: true });
+    writeFileSync(join(v, '.harness', 'archive', '2026-12-31T22-15-04.123Z.md'), 'archived: 2026-12-31\n\nmonad laws');
+    writeFileSync(join(v, '.harness', 'carryover.json'), JSON.stringify({
+      fromArchive: '2026-12-31T22-15-04.123Z', createdAt: '2026-12-31T22:15:04.123Z',
+      summary: 'The student studied monads and wants worked examples first. Costs $& and $1 each.',
+    }));
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault: v, models: {} } as any, { model });
+    const ask = (id: string, t: string) => ({ id, role: 'user', parts: [{ type: 'text', text: t }] });
+    await (await session.respond([ask('u1', 'explain the monad laws please') as any], 'learn')).text();
+    await (await session.respond([
+      ask('u1', 'explain the monad laws please'),
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Left identity, right identity, associativity.' }] },
+      ask('u2', 'and what about associativity in practice?'),
+    ] as any[], 'learn')).text();
+
+    const [first, second] = calls.map((c) => c.system!);
+    expect(first).toContain('Previously in this chat (archived 2026-12-31)');
+    expect(first).toContain('The student studied monads and wants worked examples first. Costs $& and $1 each.');
+    expect(first).toContain('search_past_chats');
+    expect(first.indexOf('Previously in this chat')).toBeLessThan(first.indexOf('Teach one concept at a time'));
+    expect(calls[0].tools?.map((t: any) => t.name)).toContain('search_past_chats');
+    expect(second).toBe(first);
+  }, 30_000);
+
+  it('has no carry-over section and no recall tool before the first reset', async () => {
+    const { model, calls } = textOnly();
+    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model });
+    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'explain the monad laws please' }] }] as any, 'learn')).text();
+    expect(calls[0].system).not.toContain('Previously in this chat');
+    expect(calls[0].system).not.toContain('search_past_chats');
+    expect(calls[0].tools?.map((t: any) => t.name)).not.toContain('search_past_chats');
+  }, 30_000);
+
   // Context placement is a caching decision: the transcript's prefix is what the cache
   // breakpoints reuse, so per-turn HARNESS notes go at the TAIL (after the history) and only the
   // first turn's bootstrap leads. A prepended note would shift every byte of the history and
   // force a full input re-read on that turn and the next.
-  it('tells the tutor which notebook a filed conversation belongs to, and only that one', async () => {
-    const nb = createNotebook(vault, 'Arithmetic drills');
-    attachThread(vault, nb.id, 'nb-filed');
-    const filed = textOnly();
-    const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model: filed.model });
-    await (await session.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'nb-filed')).text();
-    expect(JSON.stringify(filed.calls[0].messages)).toMatch(/notebook \\"Arithmetic drills\\"/);
-
-    const loose = textOnly();
-    const other = createTutorSession(lw, { student: 'kid', vault, models: {} } as any, { model: loose.model });
-    await (await other.respond([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hello' }] }] as any, 'learn', 'nb-loose')).text();
-    expect(JSON.stringify(loose.calls[0].messages)).not.toMatch(/Notebook:/);
-  });
-
   it('puts per-turn harness notes at the tail of the transcript, bootstrap at the head', async () => {
     const { model, calls } = textOnly();
     const session = createTutorSession(lw, { student: 'kid', vault, models: {} } as any,

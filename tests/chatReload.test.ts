@@ -144,7 +144,7 @@ describe('chat survives a page reload', () => {
     const completed = new Promise<void>(resolve => { probe.complete = resolve; });
     const response = await app.request('/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json' }, signal: controller.signal,
-      body: JSON.stringify({ threadId: 'reload-test', messages: [
+      body: JSON.stringify({ threadId: 'default', messages: [
         { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Explain it' }] },
       ] }),
     });
@@ -154,14 +154,16 @@ describe('chat survives a page reload', () => {
       const { value } = await reader.read();
       received += new TextDecoder().decode(value);
     }
-    expect(await (await app.request('/api/thread/reload-test/run')).json()).toMatchObject({ running: true });
+    expect(await (await app.request('/api/thread/default/run')).json()).toMatchObject({ running: true });
     const duplicate = await app.request('/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ threadId: 'reload-test', messages: [] }),
+      body: JSON.stringify({ threadId: 'default', messages: [] }),
     });
     expect(duplicate.status).toBe(409);
-    expect((await app.request('/api/thread/reload-test', { method: 'DELETE' })).status).toBe(409);
-    expect((await app.request('/api/thread/reload-test', {
+    // Start fresh is refused mid-turn: archiving now would split the answer from the thread it
+    // finishes into (it replaced the per-thread DELETE this used to check).
+    expect((await app.request('/api/thread/reset', { method: 'POST' })).status).toBe(409);
+    expect((await app.request('/api/thread/default', {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify([]),
     })).status).toBe(409);
     // A page reload closes both the request and its response reader.
@@ -169,7 +171,7 @@ describe('chat survives a page reload', () => {
     await reader.cancel();
     probe.release();
     await completed;
-    const restored = await (await app.request('/api/thread/reload-test')).json() as UIMessage[];
+    const restored = await (await app.request('/api/thread/default')).json() as UIMessage[];
     expect(restored.filter(m => m.role === 'assistant')).toHaveLength(1);
     const text = restored.flatMap(m => m.parts).filter(p => p.type === 'text').map(p => p.text).join('');
     expect(text).toContain('First half. Final half.');

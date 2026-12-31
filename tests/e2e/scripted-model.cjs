@@ -113,8 +113,14 @@ function chatTurn(scriptPath, method, req) {
 }
 
 function createChatModel(scriptPath) {
+  // The history summarizer (compaction, and Start fresh's carry-over) forces a `history_summary`
+  // tool. It is housekeeping, not a scripted turn: served from the script it would consume a turn a
+  // later chat request was written for (a reset before a spec shifted every turn after it). It gets
+  // no tool call, so the caller takes its mechanical fallback, and the script counter is untouched.
+  const isSummarizer = (req) => req && typeof req.toolChoice === 'object' && req.toolChoice.name === 'history_summary';
   return {
     async generate(req) {
+      if (isSummarizer(req)) return { text: '', toolCalls: [], usage: SCRIPTED_USAGE, finishReason: 'stop' };
       const { turn, toolCalls } = chatTurn(scriptPath, 'generate', req);
       // The past-end default: a one-shot grade past the script's end passes.
       const text = (turn && turn.text) || (toolCalls.length ? '' : 'CORRECT — scripted.');
@@ -127,6 +133,7 @@ function createChatModel(scriptPath) {
     },
 
     async *stream(req) {
+      if (isSummarizer(req)) { yield { type: 'finish', reason: 'stop', usage: SCRIPTED_USAGE }; return; }
       const { turn, toolCalls, n } = chatTurn(scriptPath, 'stream', req);
       // Past-end streams are EMPTY (see the header comment) — the loop ends, no default text.
       const text = (turn && turn.text) || '';

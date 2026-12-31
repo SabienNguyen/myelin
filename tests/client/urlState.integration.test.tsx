@@ -39,19 +39,19 @@ describe('SidePanel URL deep-linking wiring', () => {
     location.hash = '';
   });
 
-  it('panelBus.openPage switches to the page tab and writes /page/<slug> into the hash, preserving threadId', async () => {
-    location.hash = '#/t/t-abc123';
+  it('panelBus.openPage switches to the page tab and writes /page/<slug> into the hash', async () => {
+    location.hash = '#/graph';
     render(<SidePanel collapsed={false} onCollapsedChange={() => {}} />);
 
     act(() => { panelBus.openPage('derivatives'); });
 
-    await waitFor(() => expect(location.hash).toBe('#/t/t-abc123/page/derivatives'));
+    await waitFor(() => expect(location.hash).toBe('#/page/derivatives'));
     const pageTab = screen.getByRole('tab', { name: 'page' });
     expect(pageTab.getAttribute('aria-selected')).toBe('true');
   });
 
   it('initializes tab and pageSlug from the hash present at mount', async () => {
-    location.hash = '#/t/default/page/chain-rule';
+    location.hash = '#/page/chain-rule';
     render(<SidePanel collapsed={false} onCollapsedChange={() => {}} />);
 
     const pageTab = await screen.findByRole('tab', { name: 'page' });
@@ -60,12 +60,12 @@ describe('SidePanel URL deep-linking wiring', () => {
   });
 
   it('setting the hash and dispatching hashchange switches the active tab', async () => {
-    location.hash = '#/t/default';
+    location.hash = '#/stage';
     render(<SidePanel collapsed={false} onCollapsedChange={() => {}} />);
     expect(screen.getByRole('tab', { name: 'stage' }).getAttribute('aria-selected')).toBe('true');
 
     act(() => {
-      location.hash = '#/t/default/graph';
+      location.hash = '#/graph';
       window.dispatchEvent(new Event('hashchange'));
     });
 
@@ -75,14 +75,14 @@ describe('SidePanel URL deep-linking wiring', () => {
   });
 
   it('does not spam history on repeated tab flips (replaceState, not pushState)', async () => {
-    location.hash = '#/t/t-xyz';
+    location.hash = '#/stage';
     render(<SidePanel collapsed={false} onCollapsedChange={() => {}} />);
     const lengthBefore = history.length;
 
     act(() => { panelBus.setTab('graph'); });
-    await waitFor(() => expect(location.hash).toBe('#/t/t-xyz/graph'));
+    await waitFor(() => expect(location.hash).toBe('#/graph'));
     act(() => { panelBus.setTab('library'); });
-    await waitFor(() => expect(location.hash).toBe('#/t/t-xyz/library'));
+    await waitFor(() => expect(location.hash).toBe('#/library'));
 
     expect(history.length).toBe(lengthBefore);
   });

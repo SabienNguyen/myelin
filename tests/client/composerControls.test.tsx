@@ -44,7 +44,7 @@ function stubStreamingServer(initial: UIMessage[]) {
   const encoder = new TextEncoder();
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET' });
-    if (url === '/api/thread/test') return { ok: true, json: async () => initial } as Response;
+    if (url === '/api/thread/default') return { ok: true, json: async () => initial } as Response;
     if (url === '/api/session-plan') return { ok: true, json: async () => ({ plan: [] }) } as Response;
     if (url === '/api/chat') {
       const body = new ReadableStream<Uint8Array>({
@@ -64,7 +64,7 @@ function stubStreamingServer(initial: UIMessage[]) {
 }
 
 async function renderThread() {
-  await act(async () => { render(<Runtime mode="" threadId="test"><Thread threadId="test" /></Runtime>); });
+  await act(async () => { render(<Runtime mode=""><Thread /></Runtime>); });
   await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
 }
 
@@ -85,7 +85,7 @@ describe('stopping a streaming turn', () => {
     await startTurn();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    await waitFor(() => expect(calls).toContainEqual({ url: '/api/thread/test/stop', method: 'POST' }));
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/thread/default/stop', method: 'POST' }));
     expect(await screen.findByRole('button', { name: 'Send' })).not.toBeNull();
   });
 
@@ -94,7 +94,7 @@ describe('stopping a streaming turn', () => {
     await renderThread();
     await startTurn();
     fireEvent.keyDown(document.querySelector('.tiptap')!, { key: 'Escape' });
-    await waitFor(() => expect(calls).toContainEqual({ url: '/api/thread/test/stop', method: 'POST' }));
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/thread/default/stop', method: 'POST' }));
   });
 
   it('the answer still being written offers no aside; earlier answers do', async () => {

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 /**
  * Chat first, study on demand (docs/superpowers/plans/2026-09-22-chat-first.md), in a real browser
@@ -13,7 +14,10 @@ import { test, expect } from '@playwright/test';
 test.use({ baseURL: 'http://localhost:4178' });
 
 test('a greeting gets a greeting, an answer offers study, and /study is sticky until ended', async ({ page }) => {
-  await page.goto(`/#/t/chat-first-${Date.now()}`);
+  // A fresh chat: aside.e2e.ts runs first against this same backend and leaves its conversation in
+  // the one chat. Start fresh archives it, the same way a learner clears the chat.
+  await freshChat(page);
+  await page.goto('/#/stage');
   await expect(page.getByRole('heading', { name: 'What do you want to explore?' })).toBeVisible();
   const composer = page.getByRole('textbox', { name: 'Ask your tutor…' });
   const transcript = page.getByLabel('Conversation transcript');

@@ -1,9 +1,15 @@
-import { mkdirSync, readFileSync, appendFileSync, existsSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, appendFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from './atomicWrite.js';
 import { dedupeById } from '../shared/messages.js';
 
 const dir = (vault: string) => join(vault, '.harness', 'sessions');
+
+/** Where a thread's messages live on disk. */
+export function threadFile(vault: string, threadId: string): string {
+  assertThreadId(threadId);
+  return join(dir(vault), `${threadId}.json`);
+}
 
 // threadId is client-supplied and becomes a file name. Anything outside this
 // allowlist (slashes, dots, empty, over-long) could escape .harness/sessions
@@ -169,82 +175,20 @@ export function deleteThread(vault: string, threadId: string) {
   const p = join(dir(vault), `${threadId}.json`);
   const ids = (loadThread(vault, threadId) as any[])
     .map((m) => m?.id).filter((id): id is string => typeof id === 'string');
-  if (ids.length > 0) {
-    const tombstones = readTombstones(vault);
-    tombstones[threadId] = [...new Set([...(tombstones[threadId] ?? []), ...ids])];
-    mkdirSync(join(vault, '.harness'), { recursive: true });
-    atomicWrite(tombstonesPath(vault), JSON.stringify(tombstones));
-  }
+  // Files first, tombstones after: a failure while removing the thread must not leave tombstones
+  // behind that make the still-live thread refuse its own next save (assertNotDeleted).
   if (existsSync(p)) unlinkSync(p);
   // A thread's compaction blocks are keyed by message id, and a new thread created under the
   // same id would hold none of those ids — historyCompaction drops stale blocks on its own, but
   // leaving the file behind would keep a deleted conversation's summary on disk.
   const c = join(vault, '.harness', 'compaction', `${threadId}.json`);
   if (existsSync(c)) unlinkSync(c);
-}
-
-export type ThreadSummary = { id: string; title: string; updatedAt: string; messages: number };
-
-const TITLE_MAX = 60;
-
-/** Best-effort title: the first SUBSTANTIVE user text (≥ 12 chars) — "hi" openers make
- * indistinguishable rows in the picker, so prefer the message that says what the conversation
- * is about. Falls back to the first user text of any length, then the thread id. */
-function titleFor(messages: unknown[], id: string): string {
-  const userTexts = (messages as any[])
-    .filter((m) => m && m.role === 'user')
-    .map((m) => m.parts?.find((p: any) => p?.type === 'text' && typeof p.text === 'string')?.text?.trim())
-    .filter((t): t is string => !!t);
-  const trimmed = userTexts.find((t) => t.length >= 12) ?? userTexts[0];
-  if (!trimmed) return id;
-  // The first sentence when it is a real one: an opening like "Quiz me across Calculus I. One
-  // question per page: …" titles as its first sentence rather than 60 characters cut mid-list.
-  const sentence = firstSentence(trimmed);
-  const title = sentence.length >= 12 ? sentence : trimmed;
-  // Code points, not UTF-16 units: slicing an emoji at the limit left half a surrogate pair.
-  const chars = Array.from(title);
-  return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX).join('')}…` : title;
-}
-
-// "Explain limits, e.g. what is x approaching…" titled as "Explain limits, e.g." — a Latin full
-// stop ends a sentence only before a capital, and never after these abbreviations.
-const ABBREVIATION = /\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|mr|mrs|ms|dr|st|no|fig)\.$/i;
-
-function firstSentence(text: string): string {
-  for (const m of text.matchAll(/[.?!](?=\s+(\S))|[。？！]/g)) {
-    const head = text.slice(0, m.index + 1);
-    if (m[1] === undefined) return head;
-    if (!/\p{Lu}/u.test(m[1]) || ABBREVIATION.test(head)) continue;
-    return head;
+  if (ids.length > 0) {
+    const tombstones = readTombstones(vault);
+    tombstones[threadId] = [...new Set([...(tombstones[threadId] ?? []), ...ids])];
+    mkdirSync(join(vault, '.harness'), { recursive: true });
+    atomicWrite(tombstonesPath(vault), JSON.stringify(tombstones));
   }
-  return text;
-}
-
-/** Scan vault/.harness/sessions/*.json for a thread-picker list. Skips any file that isn't a
- * valid persisted thread (corrupt JSON, not an array) rather than failing the whole listing. */
-export function listThreads(vault: string): ThreadSummary[] {
-  const d = dir(vault);
-  if (!existsSync(d)) return [];
-  const threads: ThreadSummary[] = [];
-  for (const file of readdirSync(d)) {
-    if (!file.endsWith('.json')) continue;
-    const full = join(d, file);
-    try {
-      const messages = JSON.parse(readFileSync(full, 'utf8'));
-      if (!Array.isArray(messages)) continue;
-      const id = file.slice(0, -'.json'.length);
-      threads.push({
-        id,
-        title: titleFor(messages, id),
-        updatedAt: statSync(full).mtime.toISOString(),
-        messages: messages.length,
-      });
-    } catch {
-      continue; // unparseable file — skip, don't fail the whole listing
-    }
-  }
-  threads.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return threads;
 }
 
 export function logGuardrail(vault: string, entry: string) {

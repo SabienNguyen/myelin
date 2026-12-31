@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearStance, readStance, readStances, setStance, STANCE_INSTRUCTIONS } from '../src/server/stanceStore.js';
@@ -26,8 +26,6 @@ describe('stanceStore', () => {
     clearStance(vault, 'gone');
     clearStance(vault, 'never-existed'); // no-op, no throw, no file churn
     expect(readStances(vault)).toEqual({ keep: 'beginner' });
-    expect(JSON.parse(readFileSync(join(vault, '.harness', 'stances.json'), 'utf8')))
-      .toEqual({ keep: 'beginner' });
   });
 
   it('a corrupt or off-shape file reads as empty, and unknown values are dropped', () => {

@@ -88,7 +88,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 }
 
 /* minmax(0, 1fr): an implicit column grows to the topbar's min-content width, so on a phone a long
-   notebook crumb pushed Add material past the right edge instead of shrinking itself. */
+   topbar item pushed Add material past the right edge instead of shrinking itself. */
 .app { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
 
 /* ── Top bar ─────────────────────────────────────────── */
@@ -127,8 +127,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
    it, so it needs its own rule for the house ring instead of the browser's default one. */
 .topbar h1 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* ── History menu ────────────────────────────────────── */
-.history-menu { position: relative; }
+/* ── Ghost button (the palette trigger) ─────────────────── */
 .ghost-btn {
   display: flex;
   align-items: center;
@@ -137,61 +136,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
   padding: 0.35rem;
 }
 .ghost-btn:hover { background: var(--bg-inset); border-color: var(--border); }
-.history-panel {
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 10;
-  /* Wide enough for a title AND its notebook tag; capped to the viewport on a phone. Anchored
-     right: the trigger sits on the right of the bar, and a left anchor ran the panel off-screen. */
-  width: min(25rem, calc(100vw - 1rem));
-  max-height: 22rem;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  padding: 0.35rem;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-.history-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  width: 100%;
-  border: none;
-  background: transparent;
-  padding: 0.5rem 0.6rem;
-  border-radius: var(--radius-sm);
-  text-align: left;
-  font-size: 0.88rem;
-}
-.history-row:hover { background: var(--bg-inset); border-color: transparent; }
-.history-row.active { background: var(--accent-soft); color: var(--accent); }
-.history-row.history-new { color: var(--accent); font-weight: 600; margin-bottom: 0.15rem; }
-.history-title { flex: 1; unicode-bidi: plaintext; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.history-time { flex: none; color: var(--text-muted); font-size: 0.78rem; }
-/* On the active row's accent-soft background, --text-muted is 4.09:1 in dark — under AA for
-   small text (axe color-contrast, caught with the menu open). The row's accent foreground
-   clears 4.5:1 on that background in both themes. */
-.history-row.active .history-time { color: inherit; }
-.history-empty { padding: 0.5rem 0.6rem; color: var(--text-muted); font-size: 0.85rem; }
-.history-notebook {
-  flex: none; max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  /* plaintext: an RTL title keeps its leading words and loses its tail, not the reverse. */
-  unicode-bidi: plaintext;
-  font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted);
-  padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); background: var(--bg-inset);
-}
-.history-row.active .history-notebook { color: inherit; background: transparent; }
-.history-item { display: flex; align-items: center; gap: 0.15rem; }
-.history-item .history-row { flex: 1; min-width: 0; }
-.history-delete { flex: none; color: var(--text-muted); }
-.history-delete:hover { color: var(--bad); }
-.history-row.history-more { color: var(--accent); justify-content: center; }
-.thread-confirm { padding: 0.5rem 0.6rem; font-size: 0.85rem; }
-
 .topbar-status { display: flex; gap: 0.4rem; align-items: center; }
 .badge {
   display: inline-flex;
@@ -224,6 +168,21 @@ button.badge:hover { color: var(--text); }
   margin: 0.6rem 0 0;
 }
 .anki-down .statusdot { background: var(--text-muted); }
+
+/* ── Start fresh: archive the one chat (StartFresh.tsx) ─────────────────────────────────────── */
+.start-fresh { position: relative; display: flex; align-items: center; }
+.start-fresh-trigger { gap: 0.4rem; color: var(--text-muted); font-size: 0.85rem; }
+.start-fresh-trigger:hover { color: var(--text); }
+.start-fresh-panel {
+  position: absolute; top: calc(100% + 0.4rem); right: 0; z-index: 10;
+  width: min(21rem, calc(100vw - 1rem));
+  display: flex; flex-direction: column; gap: 0.6rem; padding: 0.85rem;
+  background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-shell); box-shadow: var(--shadow);
+}
+.start-fresh-panel h2 { margin: 0; font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; }
+.start-fresh-panel p { margin: 0; font-size: 0.88rem; color: var(--text); }
+.start-fresh-panel .panel-error { color: var(--bad); }
+.start-fresh-actions { display: flex; justify-content: flex-end; gap: 0.45rem; }
 
 /* ── Add material: the one entry point for files, repos, and folders ── */
 .add-material { position: relative; display: flex; align-items: center; gap: 0.6rem; }
@@ -534,7 +493,7 @@ body.panel-resizing .workspace-splitter::before {
 .composer-editor .tiptap .command-chip.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 
 /* The command menu — anchored above the composer (the trigger only exists at document start, so
-   no caret tracking); same dropdown surface as .history-panel / .models-panel. */
+   no caret tracking); same dropdown surface as .models-panel. */
 .slash-menu {
   position: absolute;
   bottom: calc(100% + 0.5rem);
@@ -569,7 +528,7 @@ body.panel-resizing .workspace-splitter::before {
 .composer .slash-option.active { background: var(--accent-soft); color: var(--accent); }
 .slash-name { font-weight: 600; white-space: nowrap; }
 .slash-hint { color: var(--text-muted); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* --text-muted on accent-soft fails AA (same finding as .history-row.active .history-time). */
+/* --text-muted on accent-soft fails AA (same finding as the active palette row's detail). */
 .composer .slash-option.active .slash-hint { color: inherit; }
 
 /* Sent command (transcript user bubble) — the record of the chip, muted, ahead of the text. */
@@ -3180,7 +3139,7 @@ a.cite-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1p
   overflow: hidden; /* children are square; the canvas corner is what clips them */
 }
 /* Popovers float over the rounded canvas, so they take its corner rather than the control corner. */
-.history-panel, .models-panel, .student-menu, .add-material-panel { border-radius: var(--radius-shell); }
+.models-panel, .student-menu, .add-material-panel { border-radius: var(--radius-shell); }
 .side-panel, .tabs, .panel-tabstrip, .panel-rail { background: transparent; }
 .thread { border-right: 0; }
 
@@ -3265,152 +3224,28 @@ a.cite-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1p
 .cluster-sandbox-row button { font-size: 0.8rem; white-space: nowrap; }
 .cluster-sandbox-note { margin: 0.5rem 0 0; font-size: 0.8rem; color: var(--text-muted); }
 
-/* ── Notebooks ─────────────────────────────────────────────────────────────────────────────── */
-/* A subject's conversations and sources, grouped (Notebooks.tsx). The home grid and one notebook
-   replace the workspace below the topbar; the crumb sits in the topbar of every conversation. */
+/* Screen-reader-only text: clipped rather than display:none, so it stays in the accessibility tree. */
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-.notebooks-main { overflow-y: auto; min-height: 0; }
-.nb-page {
-  max-width: 64rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem;
-  display: flex; flex-direction: column; gap: 0.9rem;
-}
-.nb-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.nb-heading { font-family: var(--font-mono); font-size: 1.35rem; font-weight: 600; margin: 0; text-wrap: balance; }
-.nb-lede { margin: 0.25rem 0 0; color: var(--text-muted); font-size: 0.9rem; }
-.nb-subheading {
-  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--text-muted); margin: 0;
-}
-.nb-create { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
-.nb-create label { font-size: 0.85rem; color: var(--text-muted); }
-.nb-create input { width: 14rem; max-width: 100%; }
-.nb-create .panel-error { flex-basis: 100%; }
 
-.nb-grid {
-  list-style: none; margin: 0; padding: 0;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.75rem;
-}
-.nb-card {
-  display: flex; flex-direction: column; gap: 0.6rem; height: 100%;
-  padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--bg-panel); color: inherit; text-decoration: none;
-  transition: background 0.12s, border-color 0.12s;
-}
-.nb-card:hover { border-color: var(--accent); }
-.nb-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.nb-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
-.nb-card-title { font-weight: 600; font-size: 1rem; overflow-wrap: anywhere; }
-.nb-card-meta { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
-.nb-card-time { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.72rem; }
-.nb-pill {
-  flex: none; font-family: var(--font-mono); font-size: 0.72rem; white-space: nowrap;
-  padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--bg-inset); color: var(--text-muted);
-}
-.nb-pill--due { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
-
-.nb-meter { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--bg-inset); }
-.nb-meter--empty { opacity: 0.6; }
-.nb-meter-seg { display: block; height: 100%; flex-basis: 0; }
-.nb-level-mastered { background: var(--mastery-mastered); }
-.nb-level-practicing { background: var(--mastery-practicing); }
-.nb-level-exposed { background: var(--mastery-exposed); }
-/* Not started reads as an outline in the dots and a faint track in the bar — "nothing yet", not a
-   fourth colour competing with the three that mean something. */
-.nb-level-unseen { background: var(--bg-inset); box-shadow: inset 0 0 0 1px var(--mastery-unseen); }
-.nb-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
-/* High Contrast maps every level to one system colour and drops the unseen ring, so the bar and
-   the dots stop meaning anything. Keep their own colours; separate bar segments with a Canvas line. */
+/* ── Mastery dots (the Stage outline, ConversationPages.tsx) ─────────────────────────────────── */
+.level-mastered { background: var(--mastery-mastered); }
+.level-practicing { background: var(--mastery-practicing); }
+.level-exposed { background: var(--mastery-exposed); }
+/* Not started reads as an outline — "nothing yet", not a fourth colour competing with the three
+   that mean something. */
+.level-unseen { background: var(--bg-inset); box-shadow: inset 0 0 0 1px var(--mastery-unseen); }
+.level-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+/* High Contrast maps every level to one system colour and drops the unseen ring, so the dots stop
+   meaning anything. Keep their own colours. */
 @media (forced-colors: active) {
-  .nb-dot, .nb-meter-seg { forced-color-adjust: none; }
-  .nb-meter-seg + .nb-meter-seg { box-shadow: inset 1px 0 0 Canvas; }
+  .level-dot { forced-color-adjust: none; }
 }
-.nb-legend {
-  list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.9rem;
-  color: var(--text-muted); font-size: 0.78rem;
-}
-.nb-legend li { display: flex; align-items: center; gap: 0.35rem; }
-
-.nb-back { color: var(--text-muted); font-size: 0.85rem; text-decoration: none; align-self: flex-start; }
-.nb-back:hover { color: var(--accent); }
-.nb-title-row { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
-.nb-small { font-size: 0.8rem; color: var(--text-muted); padding: 0.2rem 0.5rem; }
-.nb-small.nb-action { color: var(--accent); }
-.nb-rename { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
-.nb-rename input { width: 18rem; max-width: 100%; }
-.nb-rename .panel-error { flex-basis: 100%; }
-
-.nb-columns {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1.25rem;
-  margin-top: 0.5rem; align-items: start;
-}
-.nb-section { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
-.nb-section-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 1.75rem; }
-.nb-stats { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.nb-list { list-style: none; margin: 0; padding: 0; }
-.nb-row {
-  display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap;
-  padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-size: 0.9rem;
-}
-/* An 8rem basis wraps the action and level under a narrow title instead of squeezing it. */
-.nb-row-title { flex: 1 1 8rem; min-width: 0; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
-a.nb-row-title:hover { color: var(--accent); }
-.nb-row-time { flex: none; color: var(--text-muted); font-size: 0.78rem; }
-.nb-row select { font-size: 0.8rem; padding: 0.2rem 0.4rem; max-width: 12rem; min-width: 0; }
-/* Topic rows: a fixed slot for the level text, so each row's action lands at the same x. */
-.nb-row .nb-action { min-width: 4.5rem; justify-content: center; }
-.nb-row .nb-action + .nb-row-time { flex: 0 0 9.5rem; }
-.nb-row .panel-error, .nb-row .thread-confirm { flex-basis: 100%; }
-.nb-topic-misconception {
-  flex-basis: 100%; display: flex; align-items: baseline; gap: 0.35rem; margin: 0;
-  color: var(--bad); font-size: 0.8rem; overflow-wrap: anywhere;
-}
-.nb-topic-misconception svg { flex: none; }
-.nb-picker { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.nb-pick { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.9rem; }
-.nb-pick input { margin-top: 0.2rem; accent-color: var(--accent); }
-.nb-actions { display: flex; gap: 0.45rem; flex-wrap: wrap; }
-
-.nb-danger { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
-.nb-confirm p { margin: 0 0 0.5rem; }
-button.nb-delete { border-color: var(--bad); color: var(--bad); }
-button.nb-delete:hover { background: var(--bg-inset); }
-
-.topbar > h1:has(+ .notebook-crumb) { margin-right: 0; }
-.notebook-crumb { display: flex; align-items: center; gap: 0.35rem; margin-right: auto; min-width: 0; font-size: 0.85rem; }
-.notebook-crumb-link {
-  display: inline-flex; align-items: center; gap: 0.3rem; color: var(--text-muted); text-decoration: none;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 16rem;
-}
-.notebook-crumb-link:hover { color: var(--accent); }
-.notebook-crumb-sep { color: var(--border); }
-.nb-crumb-menu { position: relative; display: flex; min-width: 0; }
-button.nb-crumb-trigger { border: none; background: transparent; padding: 0; font: inherit; }
-button.nb-crumb-trigger:hover { background: transparent; }
-.nb-crumb-panel {
-  position: absolute; top: calc(100% + 0.4rem); left: 0; z-index: 10;
-  width: min(18rem, calc(100vw - 1rem)); max-height: 22rem; overflow-y: auto;
-  display: flex; flex-direction: column; padding: 0.35rem;
-  background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
-}
-.nb-crumb-panel a.history-row { color: inherit; text-decoration: none; }
-.nb-crumb-panel .panel-error { margin: 0.3rem 0.6rem; }
-@media (max-width: 640px) {
-  /* .notebook-crumb clips its overflow at this width; anchor to the (position: relative) bar. */
-  .nb-crumb-menu { position: static; }
-  .nb-crumb-panel { left: 0.5rem; right: 0.5rem; width: auto; }
-}
-@media (max-width: 640px) {
-  .nb-page { padding-inline: 0.9rem; }
-}
-/* Ellipsis needs a box of its own: text-overflow has no effect on an inline-flex link's anonymous
-   text. Every site that truncates a learner's title with this also sets title= to the full name. */
-.truncate-1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
 
 /* ── Phone-width top bar: one row ─────────────────────────────────────────────────────────────
-   At 390px the bar used to wrap into two rows (brand and history, then badges and Add material),
+   At 390px the bar used to wrap into two rows (brand and search, then badges and Add material),
    spending a sixth of the screen on chrome before the conversation starts. Labels that have an
    icon beside them collapse to the icon; their text stays in the DOM as the accessible name. */
 .add-material-trigger { display: inline-flex; align-items: center; gap: 0.35rem; }
@@ -3418,41 +3253,19 @@ button.nb-crumb-trigger:hover { background: transparent; }
   .topbar { flex-wrap: nowrap; gap: 0.3rem; padding: 0.45rem 0.5rem; }
   .topbar h1 { font-size: 0.9rem; padding-left: 0.1rem; }
   .topbar h1 svg { flex: none; }
-  .add-material-label, .notebook-crumb-label, .brand-word {
+  .add-material-label, .start-fresh-label, .brand-word {
     position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
   }
   .add-material-trigger { padding: 0.4rem 0.55rem; }
-  .notebook-crumb { flex: 0 1 auto; overflow: hidden; }
-  .notebook-crumb-link { max-width: 6.5rem; min-width: 0; }
   .topbar-status { gap: 0.25rem; min-width: 0; }
   .topbar-status .badge { padding-inline: 0.45rem; max-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The one-row bar puts these triggers mid-screen, so a panel anchored to its own trigger ran off
      one edge or the other. Anchor both to the whole (position: relative) bar, as Add material does. */
-  .history-menu, .models-menu { position: static; }
-  .history-panel, .models-panel { top: calc(100% + 0.4rem); left: 0.5rem; right: 0.5rem; width: auto; }
+  .models-menu { position: static; }
+  .start-fresh { position: static; }
+  .start-fresh-panel { top: calc(100% + 0.4rem); left: 0.5rem; right: 0.5rem; width: auto; }
+  .models-panel { top: calc(100% + 0.4rem); left: 0.5rem; right: 0.5rem; width: auto; }
 }
-
-/* ── A notebook's own opening (Notebooks.tsx NotebookIntro) ─────────────────────────────────── */
-.nb-intro { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; }
-.nb-intro-name {
-  display: inline-flex; align-items: center; gap: 0.35rem; margin-bottom: 0.6rem;
-  padding: 0.2rem 0.7rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-  font-family: var(--font-mono); font-size: 0.78rem; font-weight: 600; text-decoration: none;
-}
-.nb-intro-name:hover { filter: brightness(1.08); }
-.nb-intro .nb-meter { width: 100%; max-width: 22rem; margin: -0.4rem 0 1.1rem; }
-.nb-starters { list-style: none; margin: 0 0 1.2rem; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 0.4rem; }
-.nb-starters button {
-  width: 100%; display: flex; align-items: center; gap: 0.6rem; text-align: left;
-  font-family: var(--font-prose); font-size: 0.9rem; padding: 0.5rem 0.75rem;
-}
-.nb-starter-kind {
-  flex: none; min-width: 3.2rem; text-align: center; font-family: var(--font-mono); font-size: 0.68rem;
-  font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
-  padding: 0.1rem 0.4rem; border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-muted);
-}
-.nb-starter-kind--review { color: var(--warn); }
-.nb-starter-kind--quiz { color: var(--accent); }
 
 /* ── Stage at rest: the conversation's pages (ConversationPages.tsx) ───────────────────────── */
 /* Top-anchored and left-aligned like .stage-empty above it, sharing the same left edge whether it
@@ -3507,46 +3320,9 @@ button.nb-crumb-trigger:hover { background: transparent; }
   .palette-panel { top: 3.2rem; }
 }
 
-/* ── A notebook's Studio (Notebooks.tsx studioActions) ─────────────────────────────────────── */
-.nb-studio { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.4rem; }
-.nb-studio ul {
-  list-style: none; margin: 0; padding: 0;
-  /* 10rem lets a phone fit two a row; one column of four cards filled most of a 390px screen. */
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.5rem;
-}
-.nb-studio button {
-  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem;
-  text-align: left; padding: 0.6rem 0.75rem; border-radius: var(--radius);
-}
-.nb-studio-label { font-weight: 600; }
-.nb-studio-hint { font-size: 0.78rem; color: var(--text-muted); }
-
-/* A page's notebooks, in its meta row (Notebooks.tsx PageNotebooks): a link, so the accent. */
-.page-chip.page-notebook {
-  display: inline-flex; align-items: center; gap: 0.25rem; text-decoration: none;
-  color: var(--accent); background: var(--accent-soft); border-color: transparent;
-  max-width: 100%; overflow-wrap: anywhere;
-}
-.page-chip.page-notebook:hover { filter: brightness(1.08); }
-
 /* The right answer under a ✗ (Quiz.tsx, QuickCheck.tsx): quiet, but there. */
 .quiz-expected { color: var(--text-muted); font-size: 0.9em; }
 p.quiz-expected { margin: 0.3rem 0 0; }
-
-/* The Library's per-notebook progress (Notebooks.tsx NotebooksSection). */
-.nb-library-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
-.nb-library-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; font-size: 0.9rem; }
-.nb-library { margin-bottom: 1.5rem; }
-
-/* The general empty chat's way into a notebook (Notebooks.tsx NotebookPicker). */
-.nb-picker-row { display: flex; flex-direction: column; align-items: center; gap: 0.45rem; margin: 0 0 1.2rem; }
-.nb-picker-lede { font-size: 0.85rem; color: var(--text-muted); }
-.nb-picker-row ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem; }
-.nb-picker-row .chip-btn {
-  display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.85rem;
-  padding: 0.3rem 0.75rem; border-radius: 999px; max-width: min(22rem, 100%);
-}
-.nb-picker-due { color: var(--warn); }
 
 /* Phone-width tab strip: one line. At 390px "Library" and its due badge wrapped onto two rows,
    making that tab twice as tall as its neighbours. */

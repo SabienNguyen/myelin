@@ -5,14 +5,22 @@ import type { HarnessConfig } from './config.js';
 import type { Engram } from './mcp.js';
 import { createTutorSession } from './session.js';
 import { deriveMode, lastUserText } from './deriveMode.js';
-import { ThreadDeleted, assertNotDeleted, deleteThread, listThreads, loadThread, saveThread } from './sessionStore.js';
+import { ThreadDeleted, assertNotDeleted, loadThread, saveThread } from './sessionStore.js';
 import { clearStance, setStance } from './stanceStore.js';
-import { forgetThread, readNotebooks } from './notebookStore.js';
+import { CHAT_THREAD_ID } from '../shared/thread.js';
 import { MODES, type Mode } from './prompt.js';
 import { detachedResponse } from './detachedResponse.js';
 import { TurnStalled } from './turnError.js';
+import { resetThread } from './archive.js';
+import { settleLessonNotes } from './lessonNotes.js';
+import { compactionDeps } from './historyCompactionSeam.js';
+import type { CompactionDeps } from './historyCompaction.js';
 
-export function buildChatRoute(lw: Engram, cfg: HarnessConfig) {
+export function buildChatRoute(
+  lw: Engram, cfg: HarnessConfig,
+  // The summarizer and clock a reset uses; tests inject them so no suite needs a model.
+  seams: { summarizer?: CompactionDeps; now?: () => Date } = {},
+) {
   const app = new Hono();
   const { respond } = createTutorSession(lw, cfg);
   // `done` settles when the turn has fully ended (its thread saved, its entry removed), so a
@@ -23,6 +31,9 @@ export function buildChatRoute(lw: Engram, cfg: HarnessConfig) {
   // never speak again, not one that is slow.
   const IDLE_MS = 10 * 60_000;
   const SUPERSEDE_WAIT_MS = 10_000;
+  // Threads being archived. Between the summary call and the removal a send or a save would add
+  // messages the archive never saw, and the removal would take them with it.
+  const resetting = new Set<string>();
 
   app.post('/api/chat', async (c) => {
     const body = await c.req.json() as {
@@ -70,7 +81,8 @@ export function buildChatRoute(lw: Engram, cfg: HarnessConfig) {
     const writeUp = body.writeUp === true || command === 'write';
     const teaching = baseMode === 'learn' || baseMode === 'review' || baseMode === 'quiz';
     const effectiveMode: Mode = writeUp && teaching ? 'freeform' : baseMode;
-    const threadId = body.threadId ?? 'default';
+    const threadId = body.threadId ?? CHAT_THREAD_ID;
+    if (resetting.has(threadId)) return c.json({ error: 'This chat is being archived — try again in a moment.' }, 409);
     // The thread id becomes a file name below (sessionStore's assertThreadId, stanceStore has no
     // such check of its own) — reject a bad one BEFORE setStance so a doomed turn never leaves a
     // stance file behind under an id that saveThread would then refuse.
@@ -149,14 +161,7 @@ export function buildChatRoute(lw: Engram, cfg: HarnessConfig) {
       return c.json({ error: error?.message ?? String(error) }, 400);
     }
   });
-  // Each row names the notebook it is filed under, so history reads like a project list rather than
-  // one undifferentiated stream of conversations.
-  app.get('/api/threads', (c) => {
-    const owner = new Map<string, { id: string; title: string }>();
-    for (const nb of readNotebooks(cfg.vault)) for (const t of nb.threads) owner.set(t, { id: nb.id, title: nb.title });
-    return c.json(listThreads(cfg.vault).map((t) => ({ ...t, notebook: owner.get(t.id) ?? null })));
-  });
-  // loadThread/saveThread/deleteThread throw on a threadId that fails sessionStore's filename
+  // loadThread/saveThread throw on a threadId that fails sessionStore's filename
   // allowlist (assertThreadId) — a real client bug (nothing legitimate sends one), but it must
   // read as a 400 naming the problem, not a bare 500 with no message.
   app.get('/api/thread/:id', (c) => {
@@ -166,25 +171,39 @@ export function buildChatRoute(lw: Engram, cfg: HarnessConfig) {
       return c.json({ error: e?.message ?? String(e) }, 400);
     }
   });
+  // Start fresh: archive the one chat and clear it. See archive.ts for what is written and why a
+  // failure leaves the chat as it was. 409 while its turn runs, because the turn would save into
+  // the thread being removed. Under localOnly like every route (index.ts).
+  app.post('/api/thread/reset', async (c) => {
+    const threadId = CHAT_THREAD_ID;
+    if (runs.has(threadId)) return c.json({ error: 'A turn is still running. Stop it, then start fresh.' }, 409);
+    if (resetting.has(threadId)) return c.json({ error: 'This chat is already being archived.' }, 409);
+    resetting.add(threadId);
+    try {
+      // The last turn's lesson notes are written on its way out; they must reach the compile queue
+      // before the thread they came from is archived.
+      await settleLessonNotes();
+      const result = await resetThread({
+        vault: cfg.vault, threadId, deps: seams.summarizer ?? compactionDeps(cfg), now: seams.now,
+      });
+      clearStance(cfg.vault, threadId);
+      return c.json({ ok: true, archived: result.archived, ...(result.archived ? { archive: result.archive } : {}) });
+    } catch (e: any) {
+      console.error('[reset]', e);
+      return c.json({ error: `Could not archive this chat, so it is unchanged: ${e?.message ?? String(e)}` }, 500);
+    } finally {
+      resetting.delete(threadId);
+    }
+  });
   app.put('/api/thread/:id', async (c) => {
     if (runs.has(c.req.param('id'))) return c.json({ error: 'A turn is still running.' }, 409);
+    if (resetting.has(c.req.param('id'))) return c.json({ error: 'This chat is being archived — try again in a moment.' }, 409);
     try {
       saveThread(cfg.vault, c.req.param('id'), await c.req.json());
     } catch (e: any) {
       return c.json({ error: e?.message ?? String(e) }, e instanceof ThreadDeleted ? 409 : 400);
     }
     return c.json({ ok: true });
-  });
-  app.delete('/api/thread/:id', (c) => {
-    if (runs.has(c.req.param('id'))) return c.json({ error: 'Stop the running turn before deleting this thread.' }, 409);
-    try {
-      deleteThread(cfg.vault, c.req.param('id'));
-    } catch (e: any) {
-      return c.json({ error: e?.message ?? String(e) }, 400);
-    }
-    clearStance(cfg.vault, c.req.param('id'));
-    forgetThread(cfg.vault, c.req.param('id'));
-    return c.body(null, 204);
   });
   return app;
 }

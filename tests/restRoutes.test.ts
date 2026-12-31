@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildRestRoutes, interleaveByTopic } from '../src/server/restRoutes.js';
+import { buildRestRoutes, interleaveByTopic, isDue } from '../src/server/restRoutes.js';
 import { invalidateGraphCache } from '../src/server/graphCache.js';
 import { saveProblems, markCorrect } from '../src/server/courseBank.js';
 import { recordUsage } from '../src/server/usageLedger.js';
@@ -559,6 +559,16 @@ describe('GET /api/page/:slug for a page that does not exist', () => {
     // Blanket-catching would have turned every backend fault into a soothing "not written yet".
     const res = await buildRestRoutes(brokenLw, cfg).request('/api/page/ghost');
     expect(res.status).toBe(500);
+  });
+});
+
+describe('isDue', () => {
+  it('is the /api/due rule: slipped, or five days or fewer left', () => {
+    expect(isDue({ slipped: true })).toBe(true);
+    expect(isDue({ days_left: 5 })).toBe(true);
+    expect(isDue({ days_left: 6 })).toBe(false);
+    expect(isDue({ days_left: null })).toBe(false);
+    expect(isDue(undefined)).toBe(false);
   });
 });
 

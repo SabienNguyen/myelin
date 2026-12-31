@@ -1,10 +1,8 @@
 import type { PanelTab } from './panelBus.js';
 
 const TAB_VALUES: readonly PanelTab[] = ['stage', 'graph', 'page', 'library'];
-const THREAD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export type UrlState = {
-  threadId: string;
   tab: PanelTab;
   pageSlug: string | null;
   /** True only when the hash itself NAMED the tab (a `/graph` segment, a `/page/<slug>` deep
@@ -13,29 +11,30 @@ export type UrlState = {
   tabExplicit: boolean;
 };
 
-const DEFAULT_STATE: UrlState = { threadId: 'default', tab: 'stage', pageSlug: null, tabExplicit: false };
+const DEFAULT_STATE: UrlState = { tab: 'stage', pageSlug: null, tabExplicit: false };
 
-/** Hash scheme: `#/t/<threadId>` | `#/t/<threadId>/<tab>` | `#/t/<threadId>/page/<slug>`.
- * Pure and tolerant of junk: anything that doesn't fit the shape (missing segments, unknown
- * tab names, malformed percent-encoding, an invalid threadId) degrades to sane defaults for
- * just the part that's broken rather than throwing or discarding the whole parse. */
+/** The Stage tab named outright, for links that must not be re-homed to the graph. */
+export const STAGE_HASH = '#/stage';
+
+/** Hash scheme: `#/<tab>` | `#/page/<slug>`; an empty hash is the un-named stage. There is one
+ * conversation, so no segment names it. Hashes an older build wrote — `#/t/<threadId>[/<tab>|
+ * /page/<slug>]` — still parse: the thread id is dropped and the rest is read as above, so a
+ * bookmark opens the chat on the same tab. Pure and tolerant of junk (unknown segments, `#/notebooks`,
+ * malformed percent-encoding): anything that doesn't fit degrades to the default for just the part
+ * that's broken rather than throwing or discarding the whole parse. */
 export function parseHash(hash: string): UrlState {
   try {
-    const raw = hash.replace(/^#\/?/, '');
-    const parts = raw.split('/').filter(Boolean);
-    if (parts[0] !== 't' || !parts[1]) return { ...DEFAULT_STATE };
+    const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+    const [seg, ...tail] = parts[0] === 't' ? parts.slice(2) : parts;
 
-    const threadId = THREAD_ID_RE.test(parts[1]) ? parts[1] : 'default';
-    const seg2 = parts[2];
-
-    if (seg2 === 'page') {
-      const slugRaw = parts.slice(3).join('/');
-      return { threadId, tab: 'page', pageSlug: slugRaw ? decodeURIComponent(slugRaw) : null, tabExplicit: true };
+    if (seg === 'page') {
+      const slugRaw = tail.join('/');
+      return { tab: 'page', pageSlug: slugRaw ? decodeURIComponent(slugRaw) : null, tabExplicit: true };
     }
-    if (seg2 && (TAB_VALUES as readonly string[]).includes(seg2)) {
-      return { threadId, tab: seg2 as PanelTab, pageSlug: null, tabExplicit: true };
+    if (seg && (TAB_VALUES as readonly string[]).includes(seg)) {
+      return { tab: seg as PanelTab, pageSlug: null, tabExplicit: true };
     }
-    return { threadId, tab: 'stage', pageSlug: null, tabExplicit: false };
+    return { ...DEFAULT_STATE };
   } catch {
     return { ...DEFAULT_STATE };
   }
@@ -44,24 +43,16 @@ export function parseHash(hash: string): UrlState {
 // tabExplicit is parse-side only — writing a hash always names the non-default tab, so there is
 // nothing for the serializer to read from it.
 export function serializeHash(state: Omit<UrlState, 'tabExplicit'>): string {
-  const threadId = THREAD_ID_RE.test(state.threadId) ? state.threadId : 'default';
-  const base = `#/t/${threadId}`;
-  if (state.tab === 'page' && state.pageSlug) return `${base}/page/${encodeURIComponent(state.pageSlug)}`;
-  if (state.tab !== 'stage' && state.tab !== 'page') return `${base}/${state.tab}`;
-  return base;
+  if (state.tab === 'page' && state.pageSlug) return `#/page/${encodeURIComponent(state.pageSlug)}`;
+  if (state.tab !== 'stage' && state.tab !== 'page') return `#/${state.tab}`;
+  return '#/';
 }
 
-/** The notebooks screens live outside the thread scheme: `#/notebooks` is the home grid and
- *  `#/notebooks/<id>` one notebook. Returns null for any hash that is not one of them, so a thread
- *  hash still goes through parseHash untouched. An id that fails the allowlist is treated as the
- *  home grid rather than a notebook nobody can load. */
-export function parseNotebookRoute(hash: string): { notebookId: string | null } | null {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  if (parts[0] !== 'notebooks') return null;
-  const id = parts[1];
-  return { notebookId: id && THREAD_ID_RE.test(id) ? id : null };
-}
-
-export function notebookHash(notebookId?: string | null): string {
-  return notebookId && THREAD_ID_RE.test(notebookId) ? `#/notebooks/${notebookId}` : '#/notebooks';
+/** The current-grammar hash for one an older build wrote (`#/t/<threadId>…`, `#/notebooks…`), or
+ * null when the hash needs no rewrite. A notebooks hash lands on the chat's un-named stage. */
+export function upgradedHash(hash: string): string | null {
+  const [first] = hash.replace(/^#\/?/, '').split('/');
+  if (first !== 't' && first !== 'notebooks') return null;
+  const parsed = parseHash(hash);
+  return parsed.tab === 'stage' && parsed.tabExplicit ? STAGE_HASH : serializeHash(parsed);
 }

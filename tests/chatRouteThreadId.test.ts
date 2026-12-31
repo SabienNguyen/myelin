@@ -35,14 +35,6 @@ describe('thread-id validation surfaces as 400, not 500', () => {
     expect((await res.json()).error).toMatch(/invalid threadId/);
   });
 
-  it('DELETE /api/thread/:id — invalid id', async () => {
-    const vault = mkdtempSync(join(tmpdir(), 'lwh-threadid-'));
-    const app = buildChatRoute({} as any, makeCfg(vault));
-    const res = await app.request(`/api/thread/${BAD_ID}`, { method: 'DELETE' });
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/invalid threadId/);
-  });
-
   it('POST /api/chat — invalid threadId is rejected before setStance ever runs', async () => {
     const vault = mkdtempSync(join(tmpdir(), 'lwh-threadid-'));
     const app = buildChatRoute({} as any, makeCfg(vault));

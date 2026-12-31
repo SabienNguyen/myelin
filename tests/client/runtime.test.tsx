@@ -26,16 +26,13 @@ describe('Runtime — a thread load failure is visible, not a blank transcript',
     expect(screen.queryByText('chat mounted')).toBeNull();
   });
 
-  it('switching threadId clears a prior error and re-fetches', async () => {
-    let call = 0;
-    vi.stubGlobal('fetch', vi.fn(async () => {
-      call += 1;
-      if (call === 1) return { ok: false, status: 500, json: async () => ({}) };
-      return { ok: true, json: async () => [] };
-    }));
-    const { rerender } = render(<Runtime mode="learn" threadId="a"><p>chat mounted</p></Runtime>);
-    await screen.findByRole('status');
-    rerender(<Runtime mode="learn" threadId="b"><p>chat mounted</p></Runtime>);
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  it('loads the one continuous chat, whatever the hash says', async () => {
+    location.hash = '#/t/some-other-thread/graph';
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Runtime mode="learn"><p>chat mounted</p></Runtime>);
+    await screen.findByText('chat mounted');
+    expect(fetchMock).toHaveBeenCalledWith('/api/thread/default');
+    location.hash = '';
   });
 });

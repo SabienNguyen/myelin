@@ -10,10 +10,8 @@ import { AsidePart } from './AsidePart.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { CommandEditor, type CommandEditorHandle } from './CommandEditor.js';
 import { MarkdownText } from './MarkdownText.js';
-import { NotebookIntro, NotebookPicker, useConversationNotebook } from './Notebooks.js';
 import { ToolStatusChip } from './ToolStatusChip.js';
 import { panelBus } from '../lib/panelBus.js';
-import { takePendingAsk } from '../lib/pendingAsk.js';
 import { loadDraft, saveDraft } from '../lib/composerDraft.js';
 import type { JSONContent } from '@tiptap/core';
 import type { Command } from '../../shared/commands.js';
@@ -312,19 +310,6 @@ function ExampleAsks() {
  * dropped, mirroring the composer's own rule (its Send control is disabled mid-run) — queueing a
  * second send behind a running turn is not something any send path here does.
  */
-/** Sends the first message another screen left for this conversation (lib/pendingAsk.ts), once. */
-function PendingAsk({ threadId }: { threadId?: string }) {
-  const store = useChatStore();
-  useEffect(() => {
-    if (!threadId) return;
-    const ask = takePendingAsk(threadId);
-    // The store's own send, not the composer's: it carries a slash command as structured data
-    // (a Studio quiz rides /quiz), the same path SessionPlanCta uses.
-    if (ask) store.sendMessage(ask.text, [], ask.command !== undefined ? { command: ask.command } : {});
-  }, [threadId, store]);
-  return null;
-}
-
 function AskTutorBridge() {
   const composer = useComposerRuntime();
   const thread = useThreadRuntime();
@@ -350,7 +335,7 @@ export interface PlanItem {
  * default: the heading asks what to explore, and this is one answer. The whole plan travels in the
  * message so the tutor works through it in order.
  */
-function SessionPlanCta({ plan, label = 'Start today’s session' }: { plan: PlanItem[]; label?: string }) {
+function SessionPlanCta({ plan }: { plan: PlanItem[] }) {
   const store = useChatStore();
   if (plan.length === 0) return null;
 
@@ -384,7 +369,7 @@ function SessionPlanCta({ plan, label = 'Start today’s session' }: { plan: Pla
   return (
     <div className="session-plan">
       <button type="button" className="session-plan-start" onClick={start}>
-        {label} ({plan.length} {plan.length === 1 ? 'item' : 'items'})
+        Start today’s session ({plan.length} {plan.length === 1 ? 'item' : 'items'})
       </button>
       <ol className="session-plan-preview">
         {plan.map((p) => (
@@ -399,44 +384,13 @@ function SessionPlanCta({ plan, label = 'Start today’s session' }: { plan: Pla
 }
 
 /**
- * The session plan narrowed to one notebook's pages: in a Calculus notebook, a plan row for
- * organic chemistry is someone else's session. A quiz row keeps only the pages it covers inside
- * the notebook and is dropped when none are left. Pure.
- *
- * A narrowed quiz row is rebuilt, not just filtered: the server names the row after its FIRST
- * page and lists every page in `why`, so keeping those showed "QUIZ Chain Rule" in a Linear
- * algebra notebook and sent the tutor a why naming other subjects' pages. One page left is a
- * review, not a one-item quiz.
- */
-export function planWithin(plan: PlanItem[], topics: readonly { slug: string; title: string }[]): PlanItem[] {
-  const titles = new Map(topics.map((t) => [t.slug, t.title]));
-  return plan.flatMap((p): PlanItem[] => {
-    if (!p.covers?.length) return titles.has(p.slug) ? [p] : [];
-    const covers = p.covers.filter((c) => titles.has(c));
-    if (covers.length === p.covers.length) return [p];
-    if (covers.length === 0) return [];
-    const [first] = covers;
-    const title = titles.get(first) ?? first;
-    if (covers.length === 1) {
-      return [{ kind: 'review', slug: first, title, why: 'due for review', ...(p.transfer ? { transfer: p.transfer } : {}) }];
-    }
-    return [{
-      ...p, slug: first, title, covers,
-      why: `${covers.length} of your due pages, quizzed together: ${covers.join(', ')}`,
-    }];
-  });
-}
-
-/**
  * The empty thread's hero. Chat is the default (deriveMode.ts), so the question is what to explore,
  * for everyone; a returning learner's session plan sits beneath it as the way into study, rather
  * than as the headline. A brand-new learner gets the cross-subject example asks instead. One fetch
  * decides both, and the hero renders nothing until it resolves, so the copy never flashes from one
  * audience to the other.
  */
-function EmptyHero({ threadId }: { threadId?: string }) {
-  const composer = useComposerRuntime();
-  const notebook = useConversationNotebook(threadId);
+function EmptyHero() {
   const [plan, setPlan] = useState<PlanItem[] | null>(null); // null = still deciding
   // A failed plan fetch is not the newcomer state: treating it as one showed a returning learner
   // with reviews due the day-one example asks and no sign their session was missing.
@@ -457,24 +411,7 @@ function EmptyHero({ threadId }: { threadId?: string }) {
       });
     return () => { cancelled = true; };
   }, []);
-  // Both lookups decide the copy, so nothing renders until both resolve — no flash from the
-  // general welcome to the notebook's own.
-  if (plan === null || notebook === undefined) return null;
-
-  // A conversation filed under a notebook opens on that notebook: its material, its progress, and
-  // ways in drawn from its own topics. The session plan still sits below — it spans every notebook.
-  if (notebook) {
-    return (
-      <div className="thread-empty">
-        <NotebookIntro detail={notebook} onAsk={(text) => { composer.setText(text); composer.send(); }} />
-        <SessionPlanCta
-          plan={planWithin(plan, notebook.topics)}
-          label={`Study ${notebook.notebook.title}`}
-        />
-        {planFailed && <p className="session-plan-failed">could not load today’s session</p>}
-      </div>
-    );
-  }
+  if (plan === null) return null;
 
   const returning = plan.length > 0 || planFailed;
   return (
@@ -487,7 +424,6 @@ function EmptyHero({ threadId }: { threadId?: string }) {
       </p>
       <SessionPlanCta plan={plan} />
       {planFailed && <p className="session-plan-failed">could not load today’s session</p>}
-      {threadId && <NotebookPicker threadId={threadId} />}
       {/* The example asks taught their lesson (any subject works) on day one; for a returner they
           are noise beside the plan, and the composer is right below for anything new. */}
       {!returning && <ExampleAsks />}
@@ -796,13 +732,11 @@ export function Composer({ mode = '', onEndMode, onDraftingChange, testEditorHan
   );
 }
 
-export function Thread({ mode = '', onModeChange, threadId }: {
+export function Thread({ mode = '', onModeChange }: {
   /** The sticky mode App holds: '' is chat (the harness derives each turn), anything else a study
    *  session a /study-family command started. */
   mode?: string;
   onModeChange?: (mode: string) => void;
-  /** The open conversation, so its empty state can open on the notebook it is filed under. */
-  threadId?: string;
 } = {}) {
   // The viewport's autoScroll pins to the bottom on mount — correct for a conversation, wrong for
   // the empty state: in a short window the pitch overflows and a brand-new thread opened with
@@ -812,7 +746,6 @@ export function Thread({ mode = '', onModeChange, threadId }: {
   return (
     <ThreadPrimitive.Root className="thread">
       <AskTutorBridge />
-      <PendingAsk threadId={threadId} />
       {/* tabIndex + a name so the transcript can be SCROLLED by keyboard. It is its own scroll
           region (the side panel scrolls independently), and most turns are plain prose with no
           focusable element inside — so without a tab stop of its own, a keyboard-only user has no
@@ -829,7 +762,7 @@ export function Thread({ mode = '', onModeChange, threadId }: {
             deliberately across different SUBJECTS: the thing most worth conveying in the first
             three seconds is that this is not a programming tutor, it is a tutor. */}
         <ThreadPrimitive.Empty>
-          <EmptyHero threadId={threadId} />
+          <EmptyHero />
         </ThreadPrimitive.Empty>
         <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
         {mode === '' && <FollowUps drafting={drafting} />}

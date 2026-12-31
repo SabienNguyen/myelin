@@ -61,7 +61,7 @@ export interface GraphNode {
 }
 export interface GraphPayload { nodes: GraphNode[]; goal: string | null; summary: unknown }
 
-// One notebook view mounts four panels that each want the graph within ~50 ms; callers that ask
+// The Stage, Graph, Page and Library panels each want the graph within ~50 ms of a load; callers that ask
 // while a request is in flight share it. Nothing is kept after it settles — a panel refetching
 // after a turn must see that turn's evidence, not a result from a moment before it.
 let graphInFlight: Promise<GraphPayload> | null = null;
@@ -102,6 +102,25 @@ export const getStatus = () => getJson<any>('/api/status', 'the harness status')
 // and "this thread is empty" into the same silent empty transcript — a learner reopening a
 // conversation with real history saw a blank chat and no sign anything had gone wrong.
 export const getThread = (threadId: string) => getJson<any[]>(`/api/thread/${threadId}`, 'this conversation');
+
+/** Start fresh: the server archives the one chat and clears it (chatRoute.ts, archive.ts). Its own
+ *  error text wins — "a turn is still running" is something the learner can act on. */
+export async function startFresh(): Promise<{ archived: boolean }> {
+  const path = '/api/thread/reset';
+  let res: Response;
+  try {
+    res = await fetch(path, { method: 'POST' });
+  } catch {
+    throw new ApiError(path, 0, 'Can’t reach the harness — this chat is unchanged.');
+  }
+  const body = await res.json().catch(() => null) as { error?: unknown; archived?: unknown } | null;
+  if (!res.ok) {
+    throw new ApiError(path, res.status, typeof body?.error === 'string' && body.error
+      ? body.error
+      : `Couldn’t start fresh (${res.status}) — this chat is unchanged.`);
+  }
+  return { archived: body?.archived === true };
+}
 
 // The review queue (restRoutes.ts /api/due): pages already slipped or close to it, slipped first,
 // list capped — `total` is the count BEFORE the cap.
@@ -186,86 +205,3 @@ export const setGoal = async (goal: { kind: 'path' | 'page'; slug: string } | nu
     throw new ApiError('/api/goal', res.status, `Couldn’t save your goal — the reply wasn’t readable.`);
   }
 };
-
-// Notebooks (notebookRoutes.ts). Counts, mastery and due are derived server-side on every read, so
-// a card reflects decay the moment it happens rather than when the notebook was last touched.
-export type NotebookLevel = 'mastered' | 'practicing' | 'exposed' | 'unseen';
-export interface NotebookSummary {
-  id: string; title: string; createdAt: string;
-  sources: number; chats: number; topics: number;
-  mastery: Record<NotebookLevel, number>;
-  due: number; lastActive: string;
-}
-export interface ThreadRow { id: string; title: string; updatedAt: string; messages: number }
-export interface NotebooksPayload {
-  notebooks: NotebookSummary[]; unfiled: ThreadRow[];
-  /** Library sources no notebook uses yet. Optional: an older server does not send it. */
-  looseSources?: NotebookSource[];
-}
-export interface NotebookSource { book: string; title: string; authors: string[] }
-export interface NotebookTopic {
-  slug: string; title: string; level: NotebookLevel; due: boolean; daysLeft?: number | null;
-  /** Decayed below the level it was earned at, which `was` names. Optional: older servers omit them. */
-  slipped?: boolean; was?: NotebookLevel | null;
-  /** The latest recorded misconception, model-worded. */
-  misconception?: string | null;
-}
-export interface NotebookDetail {
-  notebook: NotebookSummary;
-  threads: ThreadRow[];
-  sources: NotebookSource[];
-  library: NotebookSource[];
-  topics: NotebookTopic[];
-}
-export interface NotebookRef { id: string; title: string }
-/** A saved conversation as GET /api/threads lists it, newest first, with the notebook it is filed
- *  under (chatRoute.ts). */
-export interface ThreadSummary extends ThreadRow { notebook: NotebookRef | null }
-export const getThreads = () => getJson<ThreadSummary[]>('/api/threads', 'your conversations');
-
-export const getNotebooks = () => getJson<NotebooksPayload>('/api/notebooks', 'your notebooks');
-export const getNotebook = (id: string) => getJson<NotebookDetail>(`/api/notebooks/${encodeURIComponent(id)}`, 'this notebook');
-export const getThreadNotebook = (threadId: string) =>
-  getJson<NotebookRef | null>(`/api/thread/${encodeURIComponent(threadId)}/notebook`, 'this conversation’s notebook');
-
-/** Writes for the notebook routes. `action` finishes the sentence "Couldn’t …" so a failure says
- *  what did not happen; the server's own error text (a missing source, an empty title) wins when
- *  it sent one, because it names the actual problem. */
-async function sendJson<T>(method: string, path: string, body: unknown, action: string): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(path, {
-      method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(path, 0, `Can’t reach the harness — couldn’t ${action}.`);
-  }
-  const data = await res.json().catch(() => null) as any;
-  if (!res.ok) {
-    throw new ApiError(path, res.status, typeof data?.error === 'string'
-      ? `Couldn’t ${action}: ${data.error}.`
-      : `Couldn’t ${action} (${res.status}).`);
-  }
-  return data as T;
-}
-
-export const createNotebook = (title: string, sources?: string[]) =>
-  sendJson<NotebookRef>('POST', '/api/notebooks', sources ? { title, sources } : { title }, 'create the notebook');
-export const renameNotebook = (id: string, title: string) =>
-  sendJson<NotebookRef>('PATCH', `/api/notebooks/${encodeURIComponent(id)}`, { title }, 'rename the notebook');
-export const setNotebookSources = (id: string, sources: string[]) =>
-  sendJson<NotebookRef>('PATCH', `/api/notebooks/${encodeURIComponent(id)}`, { sources }, 'save the sources');
-export const deleteNotebook = (id: string) =>
-  sendJson<{ deleted: string }>('DELETE', `/api/notebooks/${encodeURIComponent(id)}`, undefined, 'delete the notebook');
-export const fileThread = (id: string, threadId: string) =>
-  sendJson<NotebookRef>('PUT', `/api/notebooks/${encodeURIComponent(id)}/threads/${encodeURIComponent(threadId)}`,
-    undefined, 'file the conversation');
-export const unfileThread = (id: string, threadId: string) =>
-  sendJson<NotebookRef>('DELETE', `/api/notebooks/${encodeURIComponent(id)}/threads/${encodeURIComponent(threadId)}`,
-    undefined, 'remove the conversation from the notebook');
-export const deleteThread = (threadId: string) =>
-  sendJson<null>('DELETE', `/api/thread/${encodeURIComponent(threadId)}`, undefined, 'delete the conversation');
-export const getPageNotebooks = (slug: string) =>
-  getJson<NotebookRef[]>(`/api/page/${encodeURIComponent(slug)}/notebooks`, 'the notebooks this page is in');

@@ -4,7 +4,6 @@ import { getGraph, getPage } from '../lib/api.js';
 import { POLL_MS } from './GraphPanel.js';
 import { RichMarkdown } from './RichMarkdown.js';
 import { panelBus, wikiPreprocess } from '../lib/panelBus.js';
-import { PageNotebooks } from './Notebooks.js';
 import { WarningIcon as Warning } from '@phosphor-icons/react';
 import { LEVEL_LABEL, asMasteryLevel } from '../lib/mastery.js';
 
@@ -261,7 +260,6 @@ export function PagePanel({ slug, visible = true }: { slug: string | null; visib
         )}
         {page.page.domain && <span className="page-chip">{page.page.domain}</span>}
         {(meta.tags ?? []).map((t: string) => <span key={t} className="page-chip page-tag">#{t}</span>)}
-        <PageNotebooks slug={page.page.slug} />
       </div>
 
       {standing && (
