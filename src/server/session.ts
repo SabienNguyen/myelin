@@ -25,6 +25,8 @@ import { searchHits, searchNote, type Engram } from './mcp.js';
 import { chatModelFor } from './models.js';
 import { readGoal, pathProgress } from './goalStore.js';
 import { buildBootstrapContext, buildInstructions, type Mode, type TurnFacts } from './prompt.js';
+import { carryoverDate, readCarryover } from './archive.js';
+import { buildRecallTools } from './archiveSearch.js';
 import { readSources } from './provenance.js';
 import { lastUserText } from './deriveMode.js';
 import { logGuardrail, saveThread } from './sessionStore.js';
@@ -518,6 +520,8 @@ function studentText(messages: UIMessage[]): string {
 export function turnFacts(a: {
   tools: string[]; mode: string; messages: UIMessage[]; emptyVault: boolean; bankSize: number;
   sources: { origin?: { kind?: string } }[]; readingSource: boolean; slugs?: string[];
+  /** A summary of an archived earlier chat is on file (archive.ts). */
+  carryover?: boolean;
 }): TurnFacts {
   const tools = new Set(a.tools);
   const said = a.messages.filter((m) => m.role === 'user')
@@ -528,6 +532,7 @@ export function turnFacts(a: {
   if (said.some((t) => t.startsWith("Run today's session"))) facts.add('plan');
   if (a.mode === 'review') facts.add('review');
   if (a.bankSize > 0) facts.add('courseBank');
+  if (a.carryover) facts.add('carryover');
   if (a.emptyVault) facts.add('emptyVault');
   if (a.sources.length > 0 || a.readingSource) facts.add('sources');
   if (a.sources.some((s) => s.origin?.kind === 'video')) facts.add('videoSources');
@@ -1309,6 +1314,7 @@ export function createTutorSession(
           // every turn of every learner who never uploaded a problem set.
           ...(readBank(cfg.vault).length > 0 ? buildCourseTools(cfg.vault, cfg.student) : []),
           ...buildFrontierTools(cfg.vault),
+          ...buildRecallTools(cfg.vault),
           ...webTools.tools, ...ingestTools, ...generateTool,
           // Read per turn, not per boot: an exercise mined or generated mid-session becomes
           // stageable in the very next turn.
@@ -1326,11 +1332,15 @@ export function createTutorSession(
             hasVideoSources: sources.some((s) => s.origin?.kind === 'video'),
             lastUserText: lastUserText(messages),
           }));
+        // Read per turn, but the file only changes on a reset, so every turn of one chat sends the
+        // same bytes and the cached prefix holds.
+        const carryover = readCarryover(cfg.vault);
         const system = `${buildInstructions(turnFacts({
           tools: [...tools, ...serverTools].map((t) => t.name), mode, messages,
           emptyVault: slugs.length === 0, bankSize: readBank(cfg.vault).length,
-          sources, readingSource, slugs,
-        }), mode === 'chat' ? 'chat' : 'tutor')}\nThe student's id is "${cfg.student}" — always pass exactly this as the \`student\` argument.`
+          sources, readingSource, slugs, carryover: carryover !== null,
+        }), mode === 'chat' ? 'chat' : 'tutor',
+        carryover ? { date: carryoverDate(carryover), summary: carryover.summary } : undefined)}\nThe student's id is "${cfg.student}" — always pass exactly this as the \`student\` argument.`
           + (gradingOnly
             ? '\nTHIS TURN: the block tools are withheld — it is a grading turn. Deliver the grade, record evidence, and END on your offer of the next step; the student will answer.'
             : greetingOnly

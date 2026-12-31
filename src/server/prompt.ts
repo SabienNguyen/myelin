@@ -47,7 +47,7 @@ const SECTION = /<!-- when: (.+?) -->\n([\s\S]*?)<!-- end -->\n?/g;
  *  so the prompt stays one readable file, and a rule's condition sits beside the rule. A condition
  *  is `tool:<name>` or `fact:<name>` terms joined by `|` (any one suffices). An unknown term throws
  *  at build time: a typo that silently dropped a rule forever would bring its bug back unnoticed. */
-export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tutor'): string {
+export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tutor', carryover?: CarryoverNote): string {
   const source = promptSource(variant);
   return source.replace(SECTION, (_, condition: string, body: string) => {
     const holds = condition.split('|').map((t) => t.trim()).some((term) => {
@@ -56,8 +56,15 @@ export function buildInstructions(turn?: TurnFacts, variant: PromptVariant = 'tu
       return turn === undefined || (kind === 'tool' ? turn.tools : turn.facts).has(name);
     });
     return holds ? body : '';
-  });
+  }).replace('{{carryover}}', () => (carryover
+    ? `Previously in this chat (archived ${carryover.date})\n${carryover.summary}`
+    : 'Previously in this chat (archived <date>)\n<summary of the archived chat>'));
 }
+
+/** The summary of the chat the learner archived with "Start fresh" (archive.ts). It rides in the
+ *  system prompt, which makes it part of the cached prefix: it must be the same bytes on every
+ *  turn until the next reset, so nothing about the current turn may go into it. */
+export interface CarryoverNote { date: string; summary: string }
 
 /** Every condition term the prompt file uses — for the test that pins each `tool:` to a tool that
  *  really exists and each `fact:` to one session.ts really computes. */
