@@ -10,17 +10,28 @@
 // rejected by the machine, not shipped.
 //
 // Candidate discovery is deliberately dumb and mechanical: top-level named functions, extracted by
-// balanced-brace scan, qualified by actually EVALUATING them in the sandbox's killable child. A
-// function that references anything outside itself fails qualification or fails gate 1 later —
-// both mechanical, both fatal, no heuristics to argue with. TypeScript files are scanned too;
-// annotated functions simply fail evaluation in the child's plain-JS vm and drop out.
+// balanced-brace scan, qualified by actually EVALUATING them. A function that references anything
+// outside itself fails qualification or fails gate 1 later — both mechanical, both fatal, no
+// heuristics to argue with. TypeScript files are scanned too; annotated functions simply fail
+// evaluation in the plain-JS guest and drop out.
 //
-// Python repos ride the SAME trick through the exec family (the function family's child runner is
-// Node-only): a column-0 `def` becomes the hidden reference of a whole-program exercise — the
+// The repo is UNTRUSTED, and qualification EXECUTES its code: a Python `def total(x, y=open(p,
+// 'w'))` runs its default-argument expression the moment the `def` statement does. That is why
+// candidates are never evaluated on the host. JavaScript runs in the QuickJS-WASM guest
+// (runner.ts) and Python in the CPython-WASI guest (exec.ts's python3 runtime): no host
+// filesystem, no network, no env, no way to spawn. The worst a hostile function can do here is
+// fail to qualify, loop until its wall-clock kill, or exhaust its own capped memory. The boundary
+// is the sandbox, not a pre-filter: nothing in this file inspects the source for "dangerous"
+// constructs, because a blocklist is not a boundary.
+//
+// Python repos ride the SAME trick through the exec family (the function family's runner is
+// JS-only): a column-0 `def` becomes the hidden reference of a whole-program exercise — the
 // extracted function plus a fixed JSON harness (stdin: JSON array of arguments; stdout: compact
-// sorted-keys JSON of the return value). Qualification runs the bare source under python3 (syntax
-// errors and module-scope external references fail there, mechanically), and the standard five
-// exec gates verify the model-authored suite against the real function before review.
+// sorted-keys JSON of the return value). Qualification runs the bare source under the sandboxed
+// python3 (syntax errors and module-scope external references fail there, mechanically), and the
+// standard five exec gates verify the model-authored suite against the real function. The guest
+// is the pure standard library: a function that needs numpy or any C extension fails
+// qualification, exactly as it would on a machine without it installed.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -157,10 +168,10 @@ export function findCandidates(repoPath: string): RepoCandidate[] {
   return found;
 }
 
-/** Does this extracted source, alone, evaluate and define its own name? JS runs in the killable
- *  child with an empty suite; Python runs the bare source as a program that must exit 0 printing
+/** Does this extracted source, alone, evaluate and define its own name? JS runs in the QuickJS
+ *  guest with an empty suite; Python runs the bare source as a program that must exit 0 printing
  *  nothing. Either way: syntax errors, TS annotations, and module-scope references to anything
- *  external all fail here, mechanically. */
+ *  external all fail here, mechanically — and the source runs inside the sandbox, never on the host. */
 export async function qualifies(c: RepoCandidate): Promise<boolean> {
   if (c.lang === 'py') {
     const run = await runProgram('python3', c.source, [{ name: 'defines-cleanly', stdin: '', args: [], expect: '' }]);
@@ -219,11 +230,12 @@ export interface RepoMineDeps {
 export interface RepoMineReport {
   candidates: number;
   qualified: number;
-  /** Authored AND gate-verified — usable immediately (see the auto-approval note below). */
+  /** Authored AND gate-verified — usable immediately; there is no approval step (see below). */
   authored: string[];
   rejected: string[];
-  /** Present when a whole language was skipped (e.g. python3 not installed) — the report must say
-   *  so, or "0 candidates" from a Python repo reads as a miner fault instead of a missing runtime. */
+  /** Present when a whole language was skipped (e.g. the Python sandbox is not bundled) — the report
+   *  must say so, or "0 candidates" from a Python repo reads as a miner fault instead of a missing
+   *  runtime. */
   note?: string;
 }
 
@@ -231,17 +243,22 @@ const MAX_QUALIFY_CHECKS = 16;
 const MAX_EXERCISES = 5;
 
 /**
- * Mine a repo into pending generated exercises. Every result goes through the standard review
- * gate: verified mechanically here, approved by the learner in the Library before it is served.
+ * Mine a repo into generated exercises. Each candidate is qualified and each exercise verified by
+ * the standard gates, all inside the sandbox. There is NO learner approval step: an exercise that
+ * passes every gate is saved as 'approved' and is served immediately (the Library keeps a reject
+ * path). The safety of mining therefore rests on the sandbox and the gates, not on a click.
  */
 export async function mineRepoBuiltin(
   vault: string, repoName: string, repoPath: string, deps: RepoMineDeps,
 ): Promise<RepoMineReport> {
   let all = findCandidates(repoPath);
   const report: RepoMineReport = { candidates: all.length, qualified: 0, authored: [], rejected: [] };
-  if (all.some((c) => c.lang === 'py') && !(await runtimeStatus('python3')).available) {
-    all = all.filter((c) => c.lang !== 'py');
-    report.note = 'python3 is not installed, so .py candidates were skipped';
+  if (all.some((c) => c.lang === 'py')) {
+    const py = await runtimeStatus('python3');
+    if (!py.available) {
+      all = all.filter((c) => c.lang !== 'py');
+      report.note = `.py candidates were skipped: ${py.reason ?? 'the Python sandbox is unavailable'}`;
+    }
   }
   const seen = new Set<string>();
   // Candidates that qualified but could not be authored — kept so the report can say WHY nothing

@@ -1,6 +1,15 @@
 // Generated exercises — backlog item 2, built on the seam the plan named: a model MAY author what
 // is checkable or discardable; a model MUST NOT be what decides whether the learner passed. The
-// real suite, run in the sandbox's killable child, stays the only grader.
+// real suite, run inside the sandbox, stays the only grader.
+//
+// Everything a model writes here is UNTRUSTED CODE, and the gates below EXECUTE it (the reference
+// runs at generation time, with no human in the loop — a prompt-injected web page can reach
+// `generate_exercise`). So every gate runs behind the sandbox: JavaScript and python3 in
+// WebAssembly guests with no host filesystem, network or env; other runtimes only in a hardened
+// Docker container; and a runtime with neither is refused at authoring time with the reason,
+// before anything runs. See runner.ts and exec.ts for the boundary, and note what that does NOT
+// cover: a passing exercise is auto-approved (there is no review click), so the sandbox is what
+// stands between a malicious reference and the machine.
 //
 // The plan's blocking question ("confirm the-gap's on-disk artifact contract before writing any
 // emitter") dissolved when the sandbox moved into this repo: generated exercises feed the built-in
@@ -17,7 +26,7 @@
 //    JSON-valued suite grades it mechanically with no model in the verdict.
 //
 // Both families keep the same defence: the model authors, the gates decide, the real suite in the
-// killable child stays the only grader.
+// sandbox stays the only grader.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -416,8 +425,11 @@ Respond with ONLY valid JSON, no fences:
 }`;
 
 /**
- * Generate, verify, store as PENDING. The result is never servable from here: it takes a human
- * approval (setGeneratedStatus) AND passing gates to reach a learner, in that order of importance.
+ * Generate, verify, store. A result that passes every gate is stored 'approved' and is servable
+ * at once — there is no human approval step (setGeneratedStatus is the Library's reject/restore
+ * path, and approvedGenerated still re-checks verification.ok). A failing one is stored 'rejected'
+ * with the failing gate named. Verification executes model-written code, so it only runs behind
+ * the sandbox; a runtime with no sandbox on this machine is refused up front.
  */
 export async function generateExercise(
   vault: string, pattern: string, description: string, deps: GenerateDeps,
@@ -427,9 +439,10 @@ export async function generateExercise(
   if (family === 'exec') {
     const rt = runtime ?? 'node';
     if (!runtimeFor(rt)) throw new Error(`unknown runtime "${rt}"`);
-    // Degrade loudly at authoring time: an exercise for a runtime this machine lacks would pass
-    // no gate and confuse everyone downstream. The status carries the FIX (start the daemon,
-    // docker pull the image), so the refusal teaches rather than stonewalls.
+    // Degrade loudly at authoring time, BEFORE the model is called or anything runs: an exercise
+    // for a runtime with no sandbox here would pass no gate, and must never fall back to running
+    // on the host. The status carries the FIX (start the daemon, docker pull the image, bundle
+    // the Python assets), so the refusal teaches rather than stonewalls.
     const status = await runtimeStatus(rt);
     if (!status.available) throw new Error(status.reason ?? `${rt} is not available`);
     if (environment) {
