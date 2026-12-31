@@ -8,7 +8,7 @@ import { UI_TOOLS } from '../../shared/uiTools.js';
 import type { LoopEvent } from './loop.js';
 import type { ChatMessage, ContentPart, FinishReason } from './types.js';
 import {
-  getToolName, isToolUIPart,
+  getToolName, isToolUIPart, PROVIDER_TURN,
   type UIMessage, type UIPart,
 } from '../../shared/uiMessages.js';
 import {
@@ -182,6 +182,12 @@ export function createUiStream(opts: CreateUiStreamOptions): Response {
                 type: 'tool-output-available',
                 toolCallId: event.toolCallId, output: event.output, providerExecuted: true,
               });
+            case 'step-content':
+              // The step's exact provider-facing content (raw blocks, arrival order), persisted as
+              // a hidden data part so a block resubmit can resume the in-flight turn byte for byte.
+              // UI parts can't carry it: a code_execution result arrives after the web_search it
+              // ran, so one-part-per-tool reorders the blocks. Never displayed.
+              return emit({ type: `data-${PROVIDER_TURN}`, data: { content: event.content } });
             case 'tool-result':
               return emit(event.isError
                 ? {
@@ -308,6 +314,18 @@ export function echoMetadata(meta: Record<string, unknown> | undefined): { signa
   };
 }
 
+/** A step's recorded provider content (the `data-provider-turn` part the loop's step-content event
+ * became), or undefined when the step has none or it doesn't have the shape this wire wrote. A
+ * malformed record falls back to rebuilding from parts rather than sending junk. */
+const CONTENT_TYPES = new Set(['text', 'thinking', 'tool-call', 'server-tool-call', 'server-tool-result']);
+function providerTurnContent(block: UIPart[]): ContentPart[] | undefined {
+  const part = block.find((p) => p.type === `data-${PROVIDER_TURN}`) as { data?: { content?: unknown } } | undefined;
+  const content = part?.data?.content;
+  if (!Array.isArray(content) || content.length === 0) return undefined;
+  const ok = content.every((c) => c !== null && typeof c === 'object' && CONTENT_TYPES.has((c as { type?: unknown }).type as string));
+  return ok ? structuredClone(content) as ContentPart[] : undefined;
+}
+
 /** History saved by the ai@6 stack stores MCP (Engram) calls as `{ type: 'dynamic-tool',
  * toolName, … }` rather than `tool-<name>`. Unconverted, every such call and its result vanished
  * from the replay, which hid the model's own reads from it and split the thinking that preceded
@@ -328,16 +346,20 @@ function fromLegacyDynamicTool(part: UIPart): UIPart {
  * Deliberate narrowings against the SDK version:
  * - system messages throw: the system prompt rides ChatRequest.system, and silently dropping
  *   one from a transcript would change the prompt.
- * - provider-executed tool parts are skipped: ContentPart has no server-tool representation
- *   (the provider ran the call inside its own turn; replaying it as a client tool_use would
- *   misstate history on the Anthropic wire), and the model's own prose keeps what it learned.
+ * - provider-executed tool parts become server-tool-call/server-tool-result parts in place, on
+ *   the assistant side: only the Anthropic wire serializes them (as server_tool_use plus
+ *   web_search_tool_result, verbatim); the OpenAI-compatible wires skip them, and the model's own
+ *   prose keeps what it learned.
  * - data-* parts, step-start markers, and never-completed (input-streaming) calls are skipped.
  *   A paused block tool (input-available) keeps its tool-call; the resubmit supplies the result.
  * - file parts convert on USER messages only (attachments ride the request direction); a file
  *   part on an assistant message has no producer in this app and is ignored. */
 export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
   const out: ChatMessage[] = [];
-  for (const msg of messages) {
+  // Everything after the last user message is the in-flight turn (a block resubmit continues it).
+  const lastUser = messages.map((m) => m.role).lastIndexOf('user');
+  for (const [index, msg] of messages.entries()) {
+    const inFlight = index > lastUser;
     switch (msg.role) {
       case 'system':
         throw new Error('system messages ride ChatRequest.system, not the transcript');
@@ -373,6 +395,10 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
         // answer, and a run of retries stacks the same error text into every later prompt. A
         // failed message that also holds real work (a block, tool calls) keeps all of it.
         if (turnFailed(msg) && msg.parts.every((p) => p.type === 'text' || p.type === 'step-start')) break;
+        // A failed turn that did real work keeps it, minus its closing note: the note is always
+        // the message's last part (wire.ts closeWith appends it), and it isn't the tutor speaking.
+        const lastPart = msg.parts.at(-1);
+        const parts = turnFailed(msg) && lastPart?.type === 'text' ? msg.parts.slice(0, -1) : msg.parts;
         let block: UIPart[] = [];
         const flush = () => {
           if (block.length === 0) return;
@@ -392,8 +418,17 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
                 ...(signature !== undefined ? { signature } : {}),
                 ...(redactedData !== undefined ? { redacted: { data: redactedData } } : {}),
               });
+            } else if (isToolUIPart(part) && part.providerExecuted === true) {
+              // A server tool (web search) goes back IN PLACE as the provider's own call+result
+              // pair, inside the assistant turn: a block resubmit continues the in-flight turn,
+              // and the API checks that turn's thinking against the exact block sequence it sent.
+              // A call with no result yet (still streaming, or cut) has nothing valid to echo.
+              if (part.state !== 'output-available') continue;
+              const toolName = getToolName(part);
+              calls.push({ type: 'server-tool-call', toolCallId: part.toolCallId, toolName, input: part.input });
+              calls.push({ type: 'server-tool-result', toolCallId: part.toolCallId, toolName, output: part.output });
             } else if (isToolUIPart(part)) {
-              if (part.providerExecuted === true || part.state === 'input-streaming') continue;
+              if (part.state === 'input-streaming') continue;
               const toolName = getToolName(part);
               calls.push({ type: 'tool-call', toolCallId: part.toolCallId, toolName, input: part.input });
               if (part.state === 'output-available') {
@@ -406,11 +441,17 @@ export function uiMessagesToChatMessages(messages: UIMessage[]): ChatMessage[] {
               }
             }
           }
-          if (calls.length) out.push({ role: 'assistant', content: calls });
+          // The in-flight turn resumes from the step's recorded provider content when it has one:
+          // the exact blocks, in the order the provider sent them (see PROVIDER_TURN). The parts
+          // above are a display model and can't reproduce that order; results still come from the
+          // tool parts, because a block resubmit writes the learner's answer there.
+          const exact = inFlight ? providerTurnContent(block) : undefined;
+          const sent = exact ?? calls;
+          if (sent.length) out.push({ role: 'assistant', content: sent });
           if (results.length) out.push({ role: 'user', content: results });
           block = [];
         };
-        for (const part of msg.parts) {
+        for (const part of parts) {
           if (part.type === 'step-start') flush();
           else block.push(fromLegacyDynamicTool(part));
         }

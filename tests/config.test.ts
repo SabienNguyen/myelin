@@ -18,6 +18,28 @@ const valid = {
 };
 
 describe('loadConfig', () => {
+  it('refuses an explicit HARNESS_CONFIG that does not exist instead of defaulting to the real vault', () => {
+    const missing = join(mkdtempSync(join(tmpdir(), 'lwh-')), 'nope.json');
+    const prev = process.env.HARNESS_CONFIG;
+    process.env.HARNESS_CONFIG = missing;
+    try {
+      expect(() => loadConfig()).toThrow(/HARNESS_CONFIG points at .*does not exist/);
+    } finally {
+      if (prev === undefined) delete process.env.HARNESS_CONFIG; else process.env.HARNESS_CONFIG = prev;
+    }
+  });
+
+  it('still uses the defaults when only the implicit config file is absent', () => {
+    const prev = process.env.HARNESS_CONFIG;
+    delete process.env.HARNESS_CONFIG;
+    try {
+      const missing = join(mkdtempSync(join(tmpdir(), 'lwh-')), 'harness.config.json');
+      expect(loadConfig(missing).models.tutor.model).toBe(DEFAULT_MODEL);
+    } finally {
+      if (prev !== undefined) process.env.HARNESS_CONFIG = prev;
+    }
+  });
+
   it('loads a valid config and expands ~', () => {
     const dir = mkdtempSync(join(tmpdir(), 'lwh-'));
     const p = join(dir, 'harness.config.json');

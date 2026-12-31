@@ -69,6 +69,11 @@ export interface FileUIPart {
 
 export type UIPart = TextUIPart | ReasoningUIPart | StepStartUIPart | ToolUIPart | DataUIPart | FileUIPart;
 
+/** Name of the hidden data part (`data-provider-turn`) holding one step's exact provider-facing
+ *  content, raw blocks in arrival order. The server writes it and reads it back to resume an
+ *  in-flight turn on a block resubmit; the client never displays it. */
+export const PROVIDER_TURN = 'provider-turn';
+
 export interface UIMessage {
   id: string;
   role: 'system' | 'user' | 'assistant';

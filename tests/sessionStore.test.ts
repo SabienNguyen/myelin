@@ -13,6 +13,22 @@ const makeVault = () => {
   return vault;
 };
 
+describe('saveThread keeps provider-turn records only for the in-flight turn', () => {
+  it('drops data-provider-turn parts before the last user message and keeps the ones after it', () => {
+    const vault = makeVault();
+    const rec = { type: 'data-provider-turn', data: { content: [{ type: 'thinking', text: '', signature: 's' }] } };
+    saveThread(vault, 'default', [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'one' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'old' }, rec] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'two' }] },
+      { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'live' }, rec] },
+    ]);
+    const saved = loadThread(vault, 'default') as Array<{ id: string; parts: Array<{ type: string }> }>;
+    expect(saved.find((m) => m.id === 'a1')!.parts.map((p) => p.type)).toEqual(['text']);
+    expect(saved.find((m) => m.id === 'a2')!.parts.map((p) => p.type)).toEqual(['text', 'data-provider-turn']);
+  });
+});
+
 describe('sessionStore threadId validation (single-writer invariant)', () => {
   it('rejects path-traversal threadIds in saveThread and writes nothing outside .harness/sessions', () => {
     const vault = makeVault();

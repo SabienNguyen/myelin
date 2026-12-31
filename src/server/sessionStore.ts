@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, appendFileSync, existsSync, unlinkSync } from 
 import { join } from 'node:path';
 import { atomicWrite } from './atomicWrite.js';
 import { dedupeById } from '../shared/messages.js';
+import { PROVIDER_TURN } from '../shared/uiMessages.js';
 
 const dir = (vault: string) => join(vault, '.harness', 'sessions');
 
@@ -129,7 +130,22 @@ export function saveThread(vault: string, threadId: string, messages: unknown[])
     const id = idOf(m);
     if (id === undefined || !seen.has(id)) merged.push(m);
   }
-  atomicWrite(join(dir(vault), `${threadId}.json`), JSON.stringify(merged));
+  atomicWrite(join(dir(vault), `${threadId}.json`), JSON.stringify(pruneProviderTurns(merged)));
+}
+
+/** Drops `data-provider-turn` parts from every message before the last user message. They hold
+ *  a step's exact provider content (thinking signatures, encrypted search results) and only the
+ *  in-flight turn is ever resumed from them; kept everywhere they would roughly double a long
+ *  thread on disk for blocks no request will send again. */
+export function pruneProviderTurns(messages: any[]): any[] {
+  let lastUser = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'user') { lastUser = i; break; }
+  }
+  const stale = `data-${PROVIDER_TURN}`;
+  return messages.map((m, i) => (i < lastUser && Array.isArray(m?.parts) && m.parts.some((p: any) => p?.type === stale)
+    ? { ...m, parts: m.parts.filter((p: any) => p?.type !== stale) }
+    : m));
 }
 /** Restores a persisted thread. A corrupt file (invalid JSON, or JSON that isn't an array) must
  * never 500 the GET — it's treated as an empty thread instead. Deduped by id as a durable

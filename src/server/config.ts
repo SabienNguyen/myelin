@@ -213,7 +213,15 @@ export function loadConfig(path = process.env.HARNESS_CONFIG ?? './harness.confi
   const file = expand(path);
   const found = existsSync(file);
   lastSource = { path: file, found };
-  // A MISSING file is not an error — it means "use the defaults". A file that exists but is
+  // An EXPLICIT HARNESS_CONFIG that does not exist is an error, not "use the defaults": the
+  // defaults point at the learner's real vault, so a typo'd probe or test config silently booted a
+  // second server (and a second Engram writer) on their data. Only the implicit
+  // ./harness.config.json may be absent.
+  if (!found && process.env.HARNESS_CONFIG !== undefined && path === process.env.HARNESS_CONFIG) {
+    throw new Error(`HARNESS_CONFIG points at ${file}, which does not exist. Refusing to fall back to `
+      + 'the default vault. Fix the path, or unset HARNESS_CONFIG to use the defaults on purpose.');
+  }
+  // A MISSING implicit file is not an error — it means "use the defaults". A file that exists but is
   // malformed still throws a precise zod/JSON error at boot, by design: the user wrote it, so they
   // want to know it is wrong rather than have it quietly ignored.
   const raw = found ? JSON.parse(readFileSync(file, 'utf8')) : {};
