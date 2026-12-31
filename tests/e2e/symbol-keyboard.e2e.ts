@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { freshChat } from './freshChat.js';
 
 test.use({ baseURL: 'http://localhost:4174' });
 test('symbol keyboard preserves selection, undo, and the chat request at desktop and narrow widths', async ({ page }) => {
@@ -11,7 +12,8 @@ test('symbol keyboard preserves selection, undo, and the chat request at desktop
     await route.fulfill({ contentType: 'text/event-stream', body:
       'data: {"type":"start","messageId":"symbols-reply"}\n\ndata: {"type":"finish","finishReason":"stop"}\n\ndata: [DONE]\n\n' });
   });
-  await page.goto('/#/t/symbols-e2e/stage');
+  await freshChat(page);
+  await page.goto('/#/stage');
   const composer = page.getByRole('textbox', { name: 'Ask your tutor…' });
   await expect(composer).toBeVisible();
   await composer.fill('L = rate W');
