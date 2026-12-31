@@ -13,7 +13,10 @@ import { test, expect } from '@playwright/test';
 test.use({ baseURL: 'http://localhost:4178' });
 
 test('a greeting gets a greeting, an answer offers study, and /study is sticky until ended', async ({ page }) => {
-  await page.goto(`/#/t/chat-first-${Date.now()}`);
+  // A fresh chat: aside.e2e.ts runs first against this same backend and leaves its conversation in
+  // the one chat. Start fresh archives it, the same way a learner clears the chat.
+  expect((await page.request.post('/api/thread/reset')).ok()).toBe(true);
+  await page.goto('/#/stage');
   await expect(page.getByRole('heading', { name: 'What do you want to explore?' })).toBeVisible();
   const composer = page.getByRole('textbox', { name: 'Ask your tutor…' });
   const transcript = page.getByLabel('Conversation transcript');

@@ -7,7 +7,9 @@ test.use({ baseURL: 'http://localhost:4174' });
 test('completed math remains readable in Stage after reload in both themes', async ({ page }) => {
   const sessions = join(dirname(fileURLToPath(import.meta.url)), '.tmp-vault-gap', '.harness', 'sessions');
   mkdirSync(sessions, { recursive: true });
-  writeFileSync(join(sessions, 'math-review.json'), JSON.stringify([
+  // The one chat lives in default.json. Seeded directly (not through Start fresh) so the stage
+  // shows exactly this finished exercise, whatever gap-exercise and gap-help left on this backend.
+  writeFileSync(join(sessions, 'default.json'), JSON.stringify([
     { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Help me differentiate x squared.' }] },
     { id: 'a', role: 'assistant', parts: [{ type: 'tool-math_scratchpad', toolCallId: 'math',
       state: 'output-available', input: { problemLatex: 'x^2', expectedLatex: '2x', pageSlug: 'derivatives', stepMode: true },
@@ -18,7 +20,7 @@ test('completed math remains readable in Stage after reload in both themes', asy
   page.on('pageerror', (e) => errors.push(e.message));
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
-    await page.goto('/#/t/math-review/stage');
+    await page.goto('/#/stage');
     // A prior graded exercise doesn't itself expand a freshly-collapsed panel — only a deliberate
     // navigation does (StagePortal's setTab fires for a LIVE stage, not replayed history). The
     // second loop iteration reloads with the FIRST iteration's now-stored "expanded" preference,
