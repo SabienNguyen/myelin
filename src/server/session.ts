@@ -68,10 +68,15 @@ export function pendingBlockOutputs(messages: UIMessage[]) {
   return out;
 }
 
-/** The evidence kinds a MACHINE mints. The README's invariant — "a model's opinion can never mint
- *  the evidence a machine check earns" — is exactly these two: they mean a checker verified the
- *  work. `exposed`, `struggled` and `misconception` are tutor OBSERVATIONS and stay recordable. */
-const PROVING_KINDS = new Set(['applied-correctly', 'rubric-passed']);
+/** The evidence kinds that need a GRADE for that page in this turn. `applied-correctly` and
+ *  `rubric-passed` are the README's "a model's opinion can never mint the evidence a machine check
+ *  earns". `explained-correctly` is here too, with a weaker credit: a model-GRADER's CORRECT
+ *  verdict counts (capApplied turns model-graded passes into `explained-correctly` credits), a
+ *  tutor's own say-so does not. Left free, two ungraded calls took a page unseen -> practicing,
+ *  which isKnown() counts, and one free call stacked on a graded block bought a second rung from a
+ *  single check. `exposed`, `struggled` and `misconception` are tutor OBSERVATIONS and stay
+ *  recordable. */
+const PROVING_KINDS = new Set(['applied-correctly', 'rubric-passed', 'explained-correctly']);
 
 // Tools whose `slug` argument must name a real vault page.
 const SLUG_TOOLS = ['record_evidence', 'read_page', 'find_analogies'];
@@ -239,7 +244,7 @@ export function guardMcpTools(
               content: [{
                 type: 'text',
                 text: `refused: "${kind}" for "${slug}" is already recorded for this turn's grade. `
-                  + 'One machine grade is one piece of evidence; recording it again would move the '
+                  + 'One grade is one piece of evidence; recording it again would move the '
                   + 'learner a rung they did not earn. Move on, or grade fresh work.',
               }],
             };
@@ -252,16 +257,27 @@ export function guardMcpTools(
             // machine graded this turn, and here nothing was graded at all. The README's
             // invariant is exact — a model's opinion can never mint the evidence a machine check
             // earns — so these two kinds are refused outright rather than logged after the fact.
+            //
+            // `explained-correctly` is the same refusal with different advice: a learner who
+            // explains something in chat has not produced anything gradable, so the way forward
+            // is a block whose grade can earn the credit, not a retry of the same call.
             const why = `refused ${kind} for "${slug}" — this turn's grading did not earn it`;
             console.error(`[evidence-guard] ${why}`);
             if (vault) logGuardrail(vault, why);
+            const remedy = kind === 'explained-correctly'
+              ? `Nothing this turn graded an explanation of "${slug}", and a learner explaining in `
+                + 'chat is not graded evidence by itself. Stage a gradable block (a quick_check '
+                + 'asking them to explain it) and record what its grade earns, or record an '
+                + 'observation kind (exposed, struggled, misconception) for now.'
+              : `Nothing this turn graded "${slug}". Stage a block and let it be graded, or `
+                + 'record an observation kind (exposed, struggled, misconception) instead.';
             return {
               isError: true,
               content: [{
                 type: 'text',
-                text: `refused: "${kind}" is minted by a machine grade, not by conversation. `
-                  + `Nothing this turn graded "${slug}". Stage a block and let it be graded, or `
-                  + 'record an observation kind (exposed, struggled, misconception) instead.',
+                text: kind === 'explained-correctly'
+                  ? `refused: "${kind}" needs a grade for this page from this turn, not your own judgment. ${remedy}`
+                  : `refused: "${kind}" is minted by a machine grade, not by conversation. ${remedy}`,
               }],
             };
           }
