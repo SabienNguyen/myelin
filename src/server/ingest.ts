@@ -21,6 +21,7 @@ import {
   recordIngest, recordSpineChapter, sourceFor, type SourceRecord,
 } from './provenance.js';
 import { ensureArtifactPaths } from './artifactPath.js';
+import { logGuardrail } from './sessionStore.js';
 import {
   enqueueChapters, readQueue, updateQueue, writeQueue, type QueueEntry, type QueueStatus,
 } from './queueStore.js';
@@ -471,6 +472,75 @@ function guardTools(tools: LoopTool[], student: string, knownSlugs: string[]): L
   }));
 }
 
+/** The ONLY Engram tools the unattended compile/ingest agent is handed. It reads untrusted text (a
+ *  PDF, a README, a transcript) with no human watching, so its tool surface is the blast radius of
+ *  any instruction hidden in that text. Previously it received all 16 Engram tools through a guard
+ *  that only sanitised arguments: three `record_evidence applied-correctly` calls took a page to
+ *  `mastered`, and `write_page` replaced an existing page wholesale (security.md #4).
+ *
+ *  Reads and `link_pages` (cycle-checked, rationale-logged by Engram) are safe. `write_page` is
+ *  allowed but fenced by refuseExistingWrites below. Withheld on purpose: `record_evidence` (a
+ *  compile agent has no learner to grade), `create_path` (paths are made by artifactPath.ts from
+ *  harness code through lw.call, which never goes through this list) and `unlink_pages` (deleting
+ *  edges is not extraction). The student-state readers are not needed to compile either. */
+export const COMPILE_TOOLS: ReadonlySet<string> = new Set([
+  'list_pages', 'search', 'read_page', 'list_paths', 'read_path', 'link_pages', 'write_page',
+]);
+
+/** Drop every tool outside COMPILE_TOOLS. An absent tool is the strongest refusal: the model is not
+ *  even told it exists, and a call to it hits runLoop's unknown-tool error. */
+export function onlyCompileTools(tools: LoopTool[]): LoopTool[] {
+  return tools.filter((t) => COMPILE_TOOLS.has(t.name));
+}
+
+/** A background compile may create pages; it may not replace one. `write_page` replaces title, body,
+ *  status and sources wholesale, so an injected "rewrite page X" in a source silently destroyed a
+ *  page the learner trusts. Refuses `write_page` unless the slug is absent from the vault RIGHT NOW
+ *  (not a start-of-compile snapshot: a concurrent worker's new page is just as protected) or this
+ *  same ingest wrote it earlier (`writtenSlugs`; refining your own page is what the compile prompt
+ *  asks for). The refusal is a tool error the model can read and recover from, and is logged.
+ *
+ *  Must wrap OUTSIDE the withCitation/withLessonRules wrappers: they record the slug into
+ *  `writtenSlugs` as the call passes through, so checked inside them every write would look like
+ *  "written earlier by this ingest" and nothing would ever be refused. */
+export function refuseExistingWrites(
+  tools: LoopTool[],
+  deps: { listSlugs: () => Promise<string[]>; writtenSlugs: string[]; vault: string },
+): LoopTool[] {
+  return tools.map((t) => (t.name !== 'write_page' || !t.execute ? t : {
+    ...t,
+    execute: async (args: any) => {
+      const slug = typeof args?.slug === 'string' ? slugify(args.slug) : '';
+      if (slug && !deps.writtenSlugs.includes(slug) && (await deps.listSlugs()).includes(slug)) {
+        const why = `compile agent refused write_page onto existing page "${slug}"`;
+        console.error(`[compile-guard] ${why}`);
+        logGuardrail(deps.vault, why);
+        return {
+          isError: true,
+          content: [{
+            type: 'text',
+            text: `refused: "${slug}" already exists, and the background compile only writes NEW pages. `
+              + 'Connect to it with link_pages, or write your concept under a new slug.',
+          }],
+        };
+      }
+      return t.execute!(args);
+    },
+  }));
+}
+
+/** After a compile loop: record any call outside COMPILE_TOOLS. The loop already answered it with an
+ *  unknown-tool error, so nothing happened; but a source that makes the model ask for
+ *  record_evidence or create_path is an injection attempt, and a human reading guardrail.log should
+ *  be able to see it. */
+export function logStrayCompileCalls(vault: string, steps: { toolCalls: { toolName: string }[] }[]): void {
+  const stray = new Set(steps.flatMap((s) => s.toolCalls.map((c) => c.toolName)).filter((n) => !COMPILE_TOOLS.has(n)));
+  if (stray.size === 0) return;
+  const why = `compile agent called tools it does not hold: ${[...stray].join(', ')}`;
+  console.error(`[compile-guard] ${why}`);
+  logGuardrail(vault, why);
+}
+
 let cachedPrompt: string | null = null;
 function compileInstructions(): string {
   cachedPrompt ??= readFileSync(join(here, 'compile-prompt.md'), 'utf8');
@@ -845,6 +915,7 @@ export async function compileOne(
               console.error(`[compile] lesson mode: read_page(${slug}) failed while checking stub status:`, e);
             }
             if (stubSources === null) {
+              logGuardrail(cfg.vault, `lesson compile refused write_page onto existing page "${slug}"`);
               return {
                 content: [{
                   type: 'text',
@@ -869,6 +940,16 @@ export async function compileOne(
     // compiles (wrapWritePage === withCitation) are byte-for-byte the pre-existing behavior and a
     // lesson compile (wrapWritePage === withLessonRules) never falls back to citation-stamping.
     const wrapWritePage = isLesson ? withLessonRules : withCitation;
+    // The one place the compile agent's toolset is assembled (agentic loop, distillation, MOC): the
+    // allow-list first, then argument sanitising and the citation/lesson wrapper, then the
+    // no-overwrite fence OUTERMOST (see refuseExistingWrites for why the order matters). Lesson
+    // mode keeps withLessonRules' own, stricter rule (stub pages may be filled) and skips the fence.
+    const compileTools = async (slugs: string[]): Promise<LoopTool[]> => {
+      const wrapped = wrapWritePage(guardTools(onlyCompileTools(await lw.tools()), cfg.student, slugs));
+      return isLesson ? wrapped : refuseExistingWrites(wrapped, {
+        listSlugs: () => lw.listSlugs(), writtenSlugs, vault: cfg.vault,
+      });
+    };
 
     let wroteAny = false;
     const partErrors: string[] = [];
@@ -887,7 +968,7 @@ export async function compileOne(
       const prompt = isLesson
         ? buildLessonCompilePrompt(entry, chunks[i], slugs)
         : buildCompilePrompt(entry.book, chapterN, entry.title, chunks[i], slugs, partLabel);
-      const tools = wrapWritePage(guardTools(await lw.tools(), cfg.student, slugs));
+      const tools = await compileTools(slugs);
 
       try {
         const result = await runLoop({
@@ -902,6 +983,7 @@ export async function compileOne(
         recordUsage(cfg.vault, {
           role: 'compile', model: cfg.models?.compile?.model ?? 'unknown', usage: result.usage,
         });
+        logStrayCompileCalls(cfg.vault, result.steps);
         // "The loop finished" is not "the work happened" — small models sometimes narrate instead
         // of calling tools. Gate on THIS run's own steps (per-entry AND per-part accurate under
         // concurrency; a global vault-slug diff would misattribute other workers' pages).
@@ -935,7 +1017,7 @@ export async function compileOne(
       // needs): distillation never links pages together, so there is nothing later parts need to
       // see that earlier ones just wrote.
       const slugs = await lw.listSlugs();
-      const tools = wrapWritePage(guardTools(await lw.tools(), cfg.student, slugs));
+      const tools = await compileTools(slugs);
       // The same wrapped execute the agentic loop above used, so distilled/verbatim pages get the
       // same mechanical guarantee: citation + video-timestamp linkify for book/paper/repo, or the
       // sourceUrls filter + no-overwrite guard for a lesson.
@@ -985,7 +1067,7 @@ export async function compileOne(
     // path) so the MOC always goes through the same write_page wrapper the parts did.
     if (!agenticAlive && writtenSlugs.length > 1) {
       const mocSlugsBefore = await lw.listSlugs();
-      const mocWritePage = wrapWritePage(guardTools(await lw.tools(), cfg.student, mocSlugsBefore))
+      const mocWritePage = (await compileTools(mocSlugsBefore))
         .find((t) => t.name === 'write_page')?.execute;
       if (mocWritePage) {
         let overview = '';
