@@ -210,7 +210,7 @@ Every `models.*.model` id is routed by prefix, so a config can freely mix routes
 
 | Prefix | Route | Auth |
 |---|---|---|
-| *plain id* (`claude-sonnet-5-6`) | Anthropic API | `ANTHROPIC_API_KEY` |
+| *plain id* (`claude-sonnet-5-6`) | Anthropic API | `ANTHROPIC_API_KEY`; `ANTHROPIC_BASE_URL` (the Anthropic SDK's variable) sends the requests to a gateway or proxy instead of `api.anthropic.com` — the harness evals use it to aim the app at a local simulator. Read per call, blank counts as unset |
 | `ollama:qwen2.5-coder:14B` | local Ollama (OpenAI-compatible endpoint) | free, local; `OLLAMA_BASE_URL` to move it, `OLLAMA_API_KEY` only for a key-protected proxy |
 | `openai:deepseek/deepseek-chat` | any OpenAI-compatible provider | `OPENAI_COMPAT_BASE_URL` (required) + `OPENAI_COMPAT_API_KEY` |
 | `openrouter:openrouter/free` | OpenRouter, endpoint pinned — **the default** | `OPENROUTER_API_KEY` (a free key works) |
@@ -486,6 +486,7 @@ one place to learn — the sandbox only serves ladders and runs tests for it.
 npx tsc --noEmit    # typecheck
 npx vitest run      # 900+ unit + integration tests (incl. seeded fuzz suites)
 npm run e2e         # Playwright, 8 specs against a scripted model
+npm run eval        # only the harness evals (also part of `npx vitest run`)
 ```
 
 The e2e suite spins up the real backend and a real Engram server (fake embeddings, disposable
@@ -496,6 +497,59 @@ diagram labelling (an entity-escaped
 SVG, coincident pins, and a duplicate label — the three shapes a live tutor actually produced),
 and video ingest (a fake `yt-dlp` serves captions with no network). On a machine that ships a pinned Chromium:
 `PLAYWRIGHT_CHROMIUM_PATH=/opt/pw-browsers/chromium npm run e2e`.
+
+### Harness evals
+
+`npx vitest run` includes `tests/evals/`, a suite that drives the real server (chat route, session,
+grading, evidence guard, tool loop, Anthropic adapter and a real Engram child on a temp vault)
+against `tests/evals/anthropicSim.ts`, a local stand-in for the Anthropic Messages API that
+validates every request the way the provider does and answers 400 with the provider's wording.
+Scenarios assert on outcomes: the stream, the persisted thread, Engram's student file. They run
+offline, in a few seconds, with no secrets. `npm run eval` runs only that directory.
+
+| Scenario | Guards |
+|---|---|
+| E1 | three chat turns with thinking replay the persisted thread; replies keep their signatures |
+| E2, E2b | one response interleaving thinking and programmatic web search, then a client tool or a block, continues the loop and the resubmit (bug d) |
+| E3 | a graded quick_check: the guard refuses an unearned evidence kind, Engram's student file moves |
+| E4 | legacy ai@6 threads (nested signatures, `dynamic-tool` parts, failed-note turns) and a reasoning part with no signature replay cleanly (bugs a, b) |
+| E5 | an openai-compat turn's unsigned reasoning, then a Claude turn, then a block answered after the switch |
+| E6 | grader, card_gen and compaction on models that refuse a forced `tool_choice` succeed through the fallback (bug c) |
+| E7 | Start fresh: archive, carry-over, and a fresh transcript whose system prompt carries it |
+| E8 | a long thread compacts once, stays under budget, and replays the stored block unchanged |
+| E9 | consecutive turns send identical tools and system with `cache_control` on the expected blocks, and the second reads the first's prefix |
+| E10 | a block left unanswered when the learner moves on: the next turns are answered, and the tutor is told the block was skipped |
+
+**What the simulator refuses.** An unknown field or an empty content array or text block; a first
+message that is not the user's; a `tool_use` without a `tool_result` first in the next user message
+(and the reverse); a `thinking` block whose signature the simulator did not issue for that text and
+model, or a forged `redacted_thinking` payload; any assistant message of the in-flight tool loop
+(after the last user message that holds more than tool results) that is not the provider's response
+block for block — thinking, `server_tool_use`, `web_search_tool_result`, `code_execution_tool_result`
+and `caller` fields included — and a last assistant message that sends altered thinking; more than
+four `cache_control` breakpoints, or one on thinking; `tool_use` history with no `tools` declared; a
+final assistant message (prefill); and, for the models configured as refusing, a forced
+`tool_choice`. Earlier turns may omit their thinking, as the real API allows. A request the script
+does not cover is answered 400 and logged, and `sim.assertClean()` fails the scenario.
+
+**Known failures.** When a scenario reproduces a bug nobody has fixed yet, mark it `it.fails` and put a
+pin test next to it that fails if the scenario breaks for any reason other than that exact
+provider 400, so a typo in a script cannot hide behind `it.fails`. When the fix lands, change
+`it.fails` to `it` and delete the pin. (E2, E2b and E10 started this way; all three pass now.)
+
+**Adding a scenario.** Create `tests/evals/<name>.eval.test.ts`. In `beforeAll`, `createWorld()` (one
+Engram child and temp vault per file); in a test, `const s = await world.scenario({ models: {...} }).start()`,
+script the provider with `s.sim.script(reply([thinking('…'), text('…'), toolUse(…)]), …)` (also
+`webSearch`, `programmaticSearch`, `redacted`; `when: forcing(tool)` / `offering(tool)` routes a
+turn to a structured call), drive it with `s.send(text)` and `s.answer(toolCallId, output)`, assert
+on the result and `s.thread()`, `s.student()`, `s.sim.served`, and finish with `s.sim.assertClean()`.
+To reproduce a stored shape, run real turns and rewrite what they persisted (see E4), so signatures
+and ids are ones the simulator issued.
+
+**Live tier (opt-in).** `ANTHROPIC_API_KEY=… npm run eval:live` runs the shapes of E1, E2 and E3
+against the real API for `EVAL_LIVE_MODELS` (default `claude-sonnet-5,claude-sonnet-5-6`), with the
+tutor at `low` effort. It is skipped without a key and is not part of `npx vitest run` or CI. A
+scheduled run would need an `ANTHROPIC_API_KEY` repository secret, which is not set up.
 
 **CI** runs on every push: typecheck and the client component suite unconditionally; the
 integration and e2e suites run whenever the engram repo can be checked out beside this one —

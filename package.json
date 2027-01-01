@@ -15,6 +15,8 @@
     "build": "vite build",
     "start": "tsx src/server/index.ts",
     "e2e": "playwright test",
+    "eval": "vitest run tests/evals",
+    "eval:live": "vitest run --config vitest.live.config.ts",
     "build:server": "tsc -p tsconfig.server.json && node scripts/copy-server-assets.mjs && node scripts/bundle-python-wasi.mjs",
     "bundle:python-wasi": "node scripts/bundle-python-wasi.mjs",
     "build:all": "npm run build && npm run build:server",

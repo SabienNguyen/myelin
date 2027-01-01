@@ -174,3 +174,38 @@ describe('chatModelFor (the model router)', () => {
     expect(chatModelFor('grader', tuned)).toBe(chatModelFor('grader', tuned));
   });
 });
+
+// The evals aim the real server at a local Anthropic simulator through this variable, so the seam
+// is pinned at the one place observable from outside: the URL the adapter fetches.
+describe('chatModelFor — ANTHROPIC_BASE_URL', () => {
+  const prev = process.env.ANTHROPIC_BASE_URL;
+  const urls: string[] = [];
+  const answer = () => new Response(JSON.stringify({
+    content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 },
+  }), { headers: { 'content-type': 'application/json' } });
+  const hit = async () => {
+    urls.length = 0;
+    vi.stubGlobal('fetch', async (url: string) => { urls.push(url); return answer(); });
+    await chatModelFor('tutor', cfg).generate({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] });
+    return urls[0];
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (prev === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = prev;
+  });
+
+  it('sends Anthropic requests to the configured base URL, read per call', async () => {
+    process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9999/';
+    expect(await hit()).toBe('http://127.0.0.1:9999/v1/messages');
+    process.env.ANTHROPIC_BASE_URL = 'http://gateway.test';
+    expect(await hit()).toBe('http://gateway.test/v1/messages');
+  });
+
+  it('falls back to api.anthropic.com when unset or blank', async () => {
+    delete process.env.ANTHROPIC_BASE_URL;
+    expect(await hit()).toBe('https://api.anthropic.com/v1/messages');
+    process.env.ANTHROPIC_BASE_URL = '';
+    expect(await hit()).toBe('https://api.anthropic.com/v1/messages');
+  });
+});

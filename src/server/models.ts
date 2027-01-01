@@ -142,5 +142,12 @@ export function chatModelFor(role: ModelRole, cfg: HarnessConfig): ChatModel {
   // the setup panel at runtime takes effect on the next turn with no restart. Passing
   // `process.env.ANTHROPIC_API_KEY ?? 'unset'` here — as a predecessor of this code did — froze
   // whatever was set at module load, which made the first-run flow impossible to fix without one.
-  return wrap(withForcedToolFallback(anthropicModel({ modelId }), modelId));
+  //
+  // ANTHROPIC_BASE_URL is the Anthropic SDK's own variable for pointing at a gateway or proxy. It is
+  // read per call, like every other variable here, and the evals use it to aim the real server at
+  // tests/evals/anthropicSim.ts. Empty counts as unset: the adapter's default applies only to
+  // `undefined`, so a blank value would otherwise become a relative URL that fetch rejects.
+  return wrap(withForcedToolFallback(
+    anthropicModel({ modelId, baseUrl: process.env.ANTHROPIC_BASE_URL || undefined }), modelId,
+  ));
 }
