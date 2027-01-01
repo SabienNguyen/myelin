@@ -42,14 +42,29 @@ function activeIndex(content: readonly ContentPart[], indices: readonly number[]
   return isThoughtPart(part) || part.result === undefined ? last : null;
 }
 
+/** Whether anything visible follows this run in the message: prose with characters in it, a block,
+ *  anything that isn't a blank text part. */
+export function followedByContent(content: readonly ContentPart[], indices: readonly number[]): boolean {
+  const last = indices[indices.length - 1];
+  if (last === undefined) return false;
+  return content.slice(last + 1).some((p) => {
+    const part = p as { type?: string; text?: string };
+    return !(part.type === 'text' && (part.text ?? '').trim() === '');
+  });
+}
+
 function WorkingTimeline({ indices }: { indices: readonly number[] }) {
   const messageId = useMessage((m) => m.id);
-  const running = useMessage((m) => m.status?.type === 'running');
+  const turnRunning = useMessage((m) => m.status?.type === 'running');
   const content = useMessage((m) => m.content) as readonly ContentPart[];
   const listId = useId();
   const key = `${messageId}#${indices[0]}`;
   const [choice, setChoice] = useState<boolean | undefined>(() => choices.get(key));
-  // Open while the turn runs, folded once it settles; a choice the learner made wins either way.
+  // This run is live while the turn runs AND nothing has come after it yet. Once the reply (or a
+  // block) starts below it, it folds to its summary, so the prose reads without a wall of steps
+  // above it and doesn't jump when the turn ends. A blank text part (a text block just opened, no
+  // characters yet) doesn't count as the reply starting. A choice the learner made wins either way.
+  const running = turnRunning && !followedByContent(content, indices);
   const open = choice ?? running;
 
   const steps = buildSteps(indices.map((i) => ({ index: i, part: content[i]! })).filter((s) => isWorkingPart(s.part)));
