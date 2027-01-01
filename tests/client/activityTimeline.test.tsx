@@ -21,7 +21,14 @@ beforeEach(() => {
   // ToolStatusChip's page links ask /api/graph for titles; nothing here needs them.
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ nodes: [] }) })));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+// assistant-ui's store scheduler flushes on a macrotask and refuses a flush of more than 50 dirty
+// stores ("Maximum update depth exceeded", not a real loop). These tests are synchronous, so
+// without a macrotask between them every test's updates pile into one flush; yield once after each.
+afterEach(async () => {
+  cleanup();
+  vi.unstubAllGlobals();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
 
 function AssistantMessage() {
   return (
@@ -320,5 +327,30 @@ describe('running turn', () => {
     expect(toggleFor(/Working through 2 steps/).getAttribute('aria-expanded')).toBe('false');
     view.rerender(ui(false));
     expect(toggleFor(/Worked through 2 steps/).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('folds as soon as the reply starts below it, while the turn is still running', () => {
+    const steps: UIPart[] = [thought('plan'), webSearch('limits')];
+    // A text block just opened with no characters yet: still working, still open.
+    const opened = running([...steps, { type: 'text', text: '', state: 'streaming' } as UIPart]);
+    const view = render(opened.ui(true));
+    expect(toggleFor(/Working through 2 steps/).getAttribute('aria-expanded')).toBe('true');
+    // The first words of the reply arrive on the same message: folded to its finished summary.
+    const id = opened.messages[0]!.id;
+    const replying = [{ ...opened.messages[0]!, id, parts: [...steps, { type: 'text', text: 'Here is', state: 'streaming' } as UIPart] }];
+    view.rerender(<Harness isRunning messages={replying} />);
+    expect(toggleFor(/Worked through 2 steps/).getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('[aria-current="step"]')).toBeNull();
+    expect(screen.queryAllByRole('status')).toHaveLength(0);
+  });
+
+  it('keeps a later run open and live while an earlier run above the prose stays folded', () => {
+    const { ui } = running([
+      thought('plan'), { type: 'text', text: 'Let me look that up.', state: 'done' } as UIPart,
+      { type: 'tool-read_url', toolCallId: 'live2', state: 'input-available', input: { url: 'https://example.org/p' } } as UIPart,
+    ]);
+    render(ui(true));
+    expect(toggleFor(/Worked through 1 step/).getAttribute('aria-expanded')).toBe('false');
+    expect(toggleFor(/Working through 1 step/).getAttribute('aria-expanded')).toBe('true');
   });
 });
