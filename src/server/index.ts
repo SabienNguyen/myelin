@@ -12,7 +12,7 @@ import { buildAsideRoute } from './asideRoute.js';
 import { CodexConnection } from './codexConnection.js';
 import { modelRouteFor } from './models.js';
 import { buildStaticRoutes } from './staticRoutes.js';
-import { Engram } from './mcp.js';
+import { Engram, EngramVaultLockedError, ENGRAM_VAULT_LOCKED_EXIT } from './mcp.js';
 import { buildRestRoutes } from './restRoutes.js';
 import { buildChatRoute } from './chatRoute.js';
 import { buildIngestRoutes } from './ingestRoutes.js';
@@ -93,6 +93,17 @@ let engramFailure: string | null = null;
 try {
   connected = await Engram.connect(cfg);
 } catch (e) {
+  if (e instanceof EngramVaultLockedError) {
+    // Not a degraded boot. The other Myelin holding this vault is a running, healthy app, and a
+    // second server that serves a setup page beside it would only look like a broken twin of it.
+    // Say who holds the vault and stop. In the desktop app this server runs inside the shell, where
+    // process.exit would close the app with nothing on screen, so rethrow: electron/main.mjs shows
+    // the message in its boot-failure window. As a plain process, exit with Engram's own status so
+    // systemd (RestartPreventExitStatus) does not restart it into the same wall.
+    console.error(`\n${e.message}\n`);
+    if (process.versions.electron) throw e;
+    process.exit(ENGRAM_VAULT_LOCKED_EXIT);
+  }
   engramFailure = `The memory server (engram) did not start: ${e instanceof Error ? e.message : String(e)}`
     + (engramEntryHelp ? `\n\n${engramEntryHelp}` : '');
   console.error(`\n${engramFailure}\n`);

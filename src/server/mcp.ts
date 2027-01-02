@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { glob } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import {
@@ -66,6 +67,48 @@ export function searchNote(res: unknown): string | undefined {
   return undefined;
 }
 
+// Engram's exit status when another Engram already holds the vault (VAULT_LOCKED_EXIT_CODE in
+// engram's src/vault/vaultLock.ts; documented in engram's README, "One Engram per vault"). A number,
+// not a message, because the wording is Engram's to change and this match must survive it.
+export const ENGRAM_VAULT_LOCKED_EXIT = 75;
+
+// Two Engrams on one vault overwrite each other's student evidence, so Engram refuses to be the
+// second one and exits ENGRAM_VAULT_LOCKED_EXIT. Without this the only thing that reached the
+// learner was the client's `mcp transport closed: server exited (code 75)`, which names neither the
+// vault nor who holds it. Carries the holder's pid when the lockfile is readable (engram writes
+// `<vault>/.index/engram.lock` as JSON; reading it is harness-side read-only, the vault's
+// pages/ and students/ stay Engram's alone). `code` lets a caller in another module — the Electron
+// shell, which cannot import this class — recognise it without `instanceof`.
+export class EngramVaultLockedError extends Error {
+  readonly code = 'ENGRAM_VAULT_LOCKED';
+  constructor(readonly vault: string, readonly holderPid: number | null, readonly lockfile: string) {
+    super(
+      `The vault ${vault} is already in use by another Engram${holderPid ? ` (pid ${holderPid})` : ''}. `
+      + 'Only one Myelin can use a vault at a time: two of them overwrite each other\'s student evidence. '
+      + 'Close the other Myelin (the desktop app, a dev server, or the service) and start this one again. '
+      + `If nothing else is running, delete ${lockfile}.`,
+    );
+    this.name = 'EngramVaultLockedError';
+  }
+}
+
+function asVaultLocked(vault: string, spawnError: unknown): EngramVaultLockedError | null {
+  const msg = spawnError instanceof Error ? spawnError.message : String(spawnError);
+  // mcpClient.ts's own wording for a child that died before answering `initialize`.
+  const exited = /server exited \(code (\d+)\)/.exec(msg);
+  if (!exited || Number(exited[1]) !== ENGRAM_VAULT_LOCKED_EXIT) return null;
+  const lockfile = join(vault, '.index', 'engram.lock');
+  let holderPid: number | null = null;
+  try {
+    const pid = (JSON.parse(readFileSync(lockfile, 'utf8')) as { pid?: unknown }).pid;
+    if (Number.isInteger(pid)) holderPid = pid as number;
+  } catch {
+    // The holder may have released between its refusal and this read, or the file's format may have
+    // moved on. The exit status already says what happened; the pid is a courtesy.
+  }
+  return new EngramVaultLockedError(vault, holderPid, lockfile);
+}
+
 export class Engram {
   // A respawn in flight, shared by every caller that hits the dead client at once. null when none.
   private respawning: Promise<McpConnection> | null = null;
@@ -76,7 +119,15 @@ export class Engram {
     return new Engram(await Engram.spawn(cfg), cfg);
   }
 
-  private static spawn(cfg: HarnessConfig): Promise<McpConnection> {
+  private static async spawn(cfg: HarnessConfig): Promise<McpConnection> {
+    try {
+      return await Engram.launch(cfg);
+    } catch (e) {
+      throw asVaultLocked(cfg.vault, e) ?? e;
+    }
+  }
+
+  private static launch(cfg: HarnessConfig): Promise<McpConnection> {
     return spawnMcpServer({
       command: cfg.engram.command,
       args: cfg.engram.args,
