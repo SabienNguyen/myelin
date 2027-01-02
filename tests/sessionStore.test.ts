@@ -315,3 +315,62 @@ describe('the thread merge preserves disk order', () => {
     expect((loadThread(vault, 't') as any[]).map((m) => m.id)).toEqual(['a', 'b', 'c']);
   });
 });
+
+/**
+ * The server grades an answered block and saves the grade; the browser's own post-turn PUT holds a
+ * copy snapshotted before that grade existed. The PUT used to win the merge, so the block came back
+ * ungraded and the next turn graded and credited the same answer again.
+ */
+describe('saveThread keeps a grade the server already saved', () => {
+  const block = (extra: Record<string, unknown> = {}, output: Record<string, unknown> = { answer: '4' }) => ({
+    id: 'a1', role: 'assistant',
+    parts: [
+      { type: 'text', text: 'Check:' },
+      { type: 'tool-quick_check', toolCallId: 'tc1', state: 'output-available', input: { question: 'q' }, output, ...extra },
+    ],
+  });
+  const graded = { answer: '4', grading: { verdict: 'correct', source: 'mechanical', detail: 'exact match', evidence: [] } };
+
+  it('a client copy with no grade does not replace the graded part on disk', () => {
+    const vault = makeVault();
+    saveThread(vault, 't', [block({}, graded)]);
+    saveThread(vault, 't', [block()]); // the browser's PUT
+    const part = (loadThread(vault, 't') as any[])[0].parts[1];
+    expect(part.output.grading).toMatchObject({ verdict: 'correct' });
+  });
+
+  it('the rest of the client\'s message still wins (new parts, text)', () => {
+    const vault = makeVault();
+    saveThread(vault, 't', [block({}, graded)]);
+    const incoming = block();
+    incoming.parts[0] = { type: 'text', text: 'Check (edited):' } as any;
+    incoming.parts.push({ type: 'text', text: 'Recorded.' } as any);
+    saveThread(vault, 't', [incoming]);
+    const parts = (loadThread(vault, 't') as any[])[0].parts;
+    expect(parts.map((p: any) => p.text ?? p.type)).toEqual(['Check (edited):', 'tool-quick_check', 'Recorded.']);
+    expect(parts[1].output.grading).toBeDefined();
+  });
+
+  it('a copy that carries its own grade is taken as it is', () => {
+    const vault = makeVault();
+    saveThread(vault, 't', [block({}, graded)]);
+    const regraded = { answer: '4', grading: { verdict: 'incorrect', evidence: [] } };
+    saveThread(vault, 't', [block({}, regraded)]);
+    expect((loadThread(vault, 't') as any[])[0].parts[1].output.grading.verdict).toBe('incorrect');
+  });
+
+  it('an ungraded-retryable verdict is not a grade: the learner\'s retry may clear it', () => {
+    const vault = makeVault();
+    const failed = { answer: '4', grading: { verdict: 'ungraded', retryable: true, evidence: [] } };
+    saveThread(vault, 't', [block({}, failed)]);
+    saveThread(vault, 't', [block()]); // retry: the client strips the grading and resubmits
+    expect((loadThread(vault, 't') as any[])[0].parts[1].output.grading).toBeUndefined();
+  });
+
+  it('a block with no grade on disk is saved as the client has it', () => {
+    const vault = makeVault();
+    saveThread(vault, 't', [block()]);
+    saveThread(vault, 't', [block({}, { answer: '5' })]);
+    expect((loadThread(vault, 't') as any[])[0].parts[1].output).toEqual({ answer: '5' });
+  });
+});

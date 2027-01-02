@@ -519,6 +519,11 @@ offline, in a few seconds, with no secrets. `npm run eval` runs only that direct
 | E8 | a long thread compacts once, stays under budget, and replays the stored block unchanged |
 | E9 | consecutive turns send identical tools and system with `cache_control` on the expected blocks, and the second reads the first's prefix |
 | E10 | a block left unanswered when the learner moves on: the next turns are answered, and the tutor is told the block was skipped |
+| E11 | a block staged on a near-miss `pageSlug` (`arith-basics` for `arith`): the evidence the HARNESS note asks for is accepted and the page moves |
+| E12 | evidence verified by result: a refused-only `record_evidence` is nudged with the exact slug and kind; still unspent after the nudge, it is logged and the learner is told the answer wasn't recorded |
+| E13 | one step mixing `read_page` with a `quick_check`: the read runs before the halt, and the learner's answer resubmit is legal and recorded |
+| E14 | the client's post-turn PUT after a turn that swept a stranded block keeps the server's grade, so the next turn does not grade and credit it again |
+| E15 | grading reads a block's input from the server's staged-block ledger: a block it never staged is not graded, and a rewritten `expected` answer is graded against the staged one |
 
 **What the simulator refuses.** An unknown field or an empty content array or text block; a first
 message that is not the user's; a `tool_use` without a `tool_result` first in the next user message
@@ -574,8 +579,18 @@ warning saying why.
    `exposed` that raises no level counts as an encounter rather than a confirmation, never resets
    the decay clock either, so a flashcard streak buys a `practicing` page no extra days. A lapse
    maps to `struggled`. Flashcards alone can never mint `applied-correctly`.
-5. If a graded block isn't followed by a `record_evidence` call, the guardrail nudges the tutor
-   once, then logs to `vault/.harness/guardrail.log`.
+5. The guardrail checks what *landed*, not what was called. Each grade earns credits (page and
+   kind), and a credit is spent only when Engram accepts the matching `record_evidence`. Credits
+   still unspent when the tutor finishes (a refused call, a failed one, none) get one nudge naming
+   the exact page and kind; if they are still unspent the turn says so to the learner, in the
+   transcript, and logs to `vault/.harness/guardrail.log`. Grades are keyed by the *repaired* page
+   slug (a near-miss like `arith-basics` becomes `arith`), the same repair `record_evidence` gets.
+   Grading never reads a block's input from the client: the server records every block it stages
+   in `vault/.harness/staged-blocks.json` and grades from that record, taking only the learner's
+   answer from the request. A block the ledger doesn't hold is not graded (and is logged), and a
+   block already graded is not graded again. On first boot after upgrading, blocks already in
+   saved threads are seeded into the ledger once, so they are trusted exactly as before; a block
+   added to a thread file afterwards is not.
 6. A page climbs **at most one rung per UTC day**, enforced by Engram for every writer. Further
    positive evidence the same day is recorded but leaves the level alone, and the tool result says
    so (`promotionDeferred`), so the tutor never announces a level change that did not happen.

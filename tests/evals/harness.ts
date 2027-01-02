@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildChatRoute } from '../../src/server/chatRoute.js';
+import { seedStagedBlocks } from '../../src/server/blockLedger.js';
 import { Engram } from '../../src/server/mcp.js';
 import { loadThread } from '../../src/server/sessionStore.js';
 import { resetForcedToolFallback } from '../../src/server/llm/forcedToolFallback.js';
@@ -111,11 +112,13 @@ export abstract class Driver {
 
   thread(threadId = this.threadId): Msg[] { return loadThread(this.vault, threadId) as Msg[]; }
 
-  /** Write a thread exactly as an earlier version of the app stored it. */
+  /** Write a thread exactly as an earlier version of the app stored it. Its blocks count as
+   *  staged by this server, the way the boot migration treats threads saved before the ledger. */
   seedThread(threadId: string, messages: unknown[]): void {
     const dir = join(this.vault, '.harness', 'sessions');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${threadId}.json`), JSON.stringify(messages));
+    seedStagedBlocks(this.vault, threadId, messages);
   }
 
   userMessage(text: string): Msg {
@@ -169,6 +172,16 @@ export abstract class Driver {
   }
 
   // ── what the vault holds ─────────────────────────────────────────────────────────────────────
+
+  /** The harness's guardrail log, or '' when nothing was ever logged. */
+  guardrailLog(): string {
+    try {
+      return readFileSync(join(this.vault, '.harness', 'guardrail.log'), 'utf8');
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return '';
+      throw e;
+    }
+  }
 
   /** Engram's student file. Read-only: Engram is the one writer of students/. */
   student(name = STUDENT): Record<string, { level: string; evidence: { kind: string; note: string }[] }> {

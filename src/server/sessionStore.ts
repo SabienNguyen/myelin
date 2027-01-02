@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, appendFileSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from './atomicWrite.js';
+import { clearThreadBlocks } from './blockLedger.js';
 import { dedupeById } from '../shared/messages.js';
 import { PROVIDER_TURN } from '../shared/uiMessages.js';
 
@@ -41,6 +42,34 @@ function keepAsideParts(onDiskMsg: any, incomingMsg: any): any {
   const missing = asideOnDisk.filter((p) => !incomingAsideIds.has(p?.id));
   if (missing.length === 0) return incomingMsg;
   return { ...incomingMsg, parts: [...incomingParts, ...missing] };
+}
+
+/** The server grades an answered block inside a turn and saves the grade with the thread; the
+ *  client's copy of that message was snapshotted BEFORE the grade existed, and its post-turn PUT
+ *  used to win the merge. A swept block (answered, ungraded, in an older message — the server
+ *  cannot stream its grade to the client) then came back ungraded, so the next turn graded and
+ *  credited the same answer again, one rung per day for as long as the client kept re-saving it.
+ *  A tool part already graded on disk therefore stays the disk copy when the incoming copy of
+ *  that part carries no grade. An `ungraded` verdict is not a grade: it is what the learner's
+ *  retry deliberately clears. */
+function keepGradedParts(onDiskMsg: any, incomingMsg: any): any {
+  const onDiskParts: any[] = Array.isArray(onDiskMsg?.parts) ? onDiskMsg.parts : [];
+  const graded = new Map<string, any>();
+  for (const p of onDiskParts) {
+    const v = p?.output?.grading?.verdict;
+    if (typeof p?.toolCallId === 'string' && String(p.type).startsWith('tool-') && v && v !== 'ungraded') {
+      graded.set(p.toolCallId, p);
+    }
+  }
+  if (graded.size === 0 || !Array.isArray(incomingMsg?.parts)) return incomingMsg;
+  let kept = false;
+  const parts = incomingMsg.parts.map((p: any) => {
+    const disk = typeof p?.toolCallId === 'string' ? graded.get(p.toolCallId) : undefined;
+    if (!disk || p.output?.grading) return p;
+    kept = true;
+    return disk;
+  });
+  return kept ? { ...incomingMsg, parts } : incomingMsg;
 }
 
 // A deleted thread's message ids, kept after its file is gone. Without them a second tab still
@@ -122,8 +151,8 @@ export function saveThread(vault: string, threadId: string, messages: unknown[])
     }
     const incomingMsg = byId.get(id);
     // fresher version if the writer has one, same position — but never at the cost of a
-    // `data-aside` part (see keepAsideParts below).
-    merged.push(incomingMsg ? keepAsideParts(m, incomingMsg) : m);
+    // `data-aside` part (keepAsideParts) or of a grade the server already saved (keepGradedParts).
+    merged.push(incomingMsg ? keepAsideParts(m, keepGradedParts(m, incomingMsg)) : m);
     seen.add(id);
   }
   for (const m of incoming) {
@@ -199,6 +228,14 @@ export function deleteThread(vault: string, threadId: string) {
   // leaving the file behind would keep a deleted conversation's summary on disk.
   const c = join(vault, '.harness', 'compaction', `${threadId}.json`);
   if (existsSync(c)) unlinkSync(c);
+  // The chat is gone, so are the blocks it staged: nothing in a new chat under this id may be
+  // graded against them. Not fatal if it fails — the stale entries are inert without their
+  // messages — but said out loud, since they would then outlive the chat they belonged to.
+  try {
+    clearThreadBlocks(vault, threadId);
+  } catch (e) {
+    console.error(`[block-ledger] could not clear the staged blocks of deleted thread "${threadId}":`, e);
+  }
   if (ids.length > 0) {
     const tombstones = readTombstones(vault);
     tombstones[threadId] = [...new Set([...(tombstones[threadId] ?? []), ...ids])];
