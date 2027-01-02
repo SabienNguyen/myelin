@@ -160,6 +160,51 @@ describe('runLoop', () => {
     });
   });
 
+  // A step of [read_page, quick_check]: halting before the read ran left its tool_use open in the
+  // in-flight turn, and the learner's answer (a result for the block only) was refused by the API.
+  it('runs the executable siblings of a block before halting, so the paused step is complete but for the block', async () => {
+    const ran: unknown[] = [];
+    const { model, requests } = scriptedModel([
+      [call('r1', 'lookup', { q: 'page' }), call('b1', 'show_block', { kind: 'quiz' }), call('r2', 'lookup', { q: 'other' }),
+        finish('tool-calls')],
+    ]);
+    const events: LoopEvent[] = [];
+    const out = await runLoop({
+      model,
+      messages: START,
+      tools: [
+        { name: 'show_block', description: 'block tool', inputSchema: {} },
+        { name: 'lookup', description: 'd', inputSchema: {}, execute: async (i) => { ran.push(i); return { ok: true }; } },
+      ],
+      maxSteps: 5,
+      onEvent: (e) => events.push(e),
+    });
+    expect(out.stopReason).toBe('external-tool');
+    expect(ran).toEqual([{ q: 'page' }, { q: 'other' }]);
+    expect(requests).toHaveLength(1); // halted: the model is not asked again
+    // Both reads settled to the client before the halt; the block did not.
+    const settled = events.filter((e) => e.type === 'tool-result').map((e: any) => e.toolCallId);
+    expect(settled).toEqual(['r1', 'r2']);
+    // The transcript ends on the results of the executable calls: everything but the block is answered.
+    const last = out.messages.at(-1)!;
+    expect(last.role).toBe('user');
+    expect((last.content as any[]).map((p) => p.toolCallId)).toEqual(['r1', 'r2']);
+  });
+
+  it('answers an unknown sibling with an error result before halting on the block', async () => {
+    const { model } = scriptedModel([
+      [call('u1', 'no_such_tool', {}), call('b1', 'show_block', { kind: 'quiz' }), finish('tool-calls')],
+    ]);
+    const out = await runLoop({
+      model, messages: START,
+      tools: [{ name: 'show_block', description: 'block tool', inputSchema: {} }],
+      maxSteps: 5,
+    });
+    expect(out.stopReason).toBe('external-tool');
+    const results = (out.messages.at(-1)!.content as any[]);
+    expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([['u1', true]]);
+  });
+
   it('halts at maxSteps when the model keeps calling tools', async () => {
     const { model, requests } = scriptedModel([
       [call('t1', 'lookup', {}), finish('tool-calls', { inputTokens: 1 })],

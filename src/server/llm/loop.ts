@@ -173,16 +173,19 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
     // re-issue.
     const malformed = toolCalls.some((c) => c.inputError !== undefined);
 
-    // A declared tool without execute pauses the WHOLE run after the assistant message: results
-    // cannot be partially supplied (both wires demand a result for every call in the next
-    // message), so nothing executes and the resubmit provides all outputs.
-    if (!malformed && toolCalls.some((c) => {
+    // A declared tool without execute pauses the run after the assistant message — but only AFTER
+    // the step's executable siblings have run. The wire demands a result for every call in the
+    // next message, and the block's resubmit supplies only the block's. Halting before a sibling
+    // ran (a read_page next to a quick_check) left its tool_use open in the in-flight turn, so
+    // the learner's answer was refused with "tool_use ids were found without tool_result" and
+    // the grade was lost. The siblings' results are already in the transcript when the resubmit
+    // arrives, so the paused turn is complete except for the block.
+    const halting = (c: ToolCallPart) => {
       const t = byName.get(c.toolName);
       return t !== undefined && t.execute === undefined;
-    })) {
-      stopReason = 'external-tool';
-      break;
-    }
+    };
+    const pauses = !malformed && toolCalls.some(halting);
+    const toRun = pauses ? toolCalls.filter((c) => !halting(c)) : toolCalls;
 
     // Checked once more here: the abort may have landed while the stream above drained. Tool
     // execution has side effects (vault writes via MCP) — an abandoned run must not commit them.
@@ -257,18 +260,23 @@ export async function runLoop(opts: RunLoopOptions): Promise<LoopResult> {
     // deterministic). An unknown tool name is NOT safe: its error result stays position-faithful.
     const isSafe = (c: ToolCallPart) => byName.get(c.toolName)?.parallel === true;
     const results: ContentPart[] = [];
-    for (let i = 0; i < toolCalls.length;) {
+    for (let i = 0; i < toRun.length;) {
       let j = i;
-      while (j < toolCalls.length && isSafe(toolCalls[j])) j++;
+      while (j < toRun.length && isSafe(toRun[j])) j++;
       if (j - i > 1) {
-        results.push(...await Promise.all(toolCalls.slice(i, j).map(execCall)));
+        results.push(...await Promise.all(toRun.slice(i, j).map(execCall)));
         i = j;
       } else {
-        results.push(await execCall(toolCalls[i]));
+        results.push(await execCall(toRun[i]));
         i++;
       }
     }
-    messages.push({ role: 'user', content: results });
+    // Pushed even when the step pauses: the transcript then matches what the wire replays for it.
+    if (results.length > 0) messages.push({ role: 'user', content: results });
+    if (pauses) {
+      stopReason = 'external-tool';
+      break;
+    }
   }
 
   return { messages, steps, usage, stopReason };
