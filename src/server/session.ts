@@ -29,6 +29,7 @@ import { carryoverDate, readCarryover } from './archive.js';
 import { buildRecallTools } from './archiveSearch.js';
 import { readSources } from './provenance.js';
 import { lastUserText } from './deriveMode.js';
+import { markBlocksGraded, recordStagedBlock, stagedBlock } from './blockLedger.js';
 import { logGuardrail, saveThread } from './sessionStore.js';
 import { readStance, STANCE_INSTRUCTIONS } from './stanceStore.js';
 import { recordUsage } from './usageLedger.js';
@@ -70,6 +71,40 @@ export function pendingBlockOutputs(messages: UIMessage[]) {
   return out;
 }
 
+/** Blocks already refused, so a stale block answered in every later request is reported once per
+ *  process rather than once per turn. */
+const refusedBlocks = new Set<string>();
+
+/** The pending blocks that may be graded, each carrying the SERVER's input for it.
+ *
+ *  `pendingBlockOutputs` reads the client's copy of the history, and the client's copy of a
+ *  block's input (its `expected` answer, its `pageSlug`) is exactly what a forged or edited
+ *  history rewrites to mint `applied-correctly`. Only the learner's answer is taken from the
+ *  client; the input comes from the ledger of blocks this server staged (blockLedger.ts). A block
+ *  the ledger does not hold is not graded, and a block it already graded is not graded again
+ *  whatever copy of the thread arrives. Both go to the guardrail log: silently skipping would
+ *  read as the learner's answer vanishing. */
+export function trustedPendingBlocks(vault: string, threadId: string, pending: ReturnType<typeof pendingBlockOutputs>) {
+  const out: typeof pending = [];
+  for (const p of pending) {
+    const staged = stagedBlock(vault, threadId, p.toolCallId);
+    const why = !staged || staged.tool !== p.tool ? 'was not staged by this server'
+      : staged.gradedAt ? 'was already graded' : null;
+    if (why) {
+      const line = `block ${p.toolCallId} (${p.tool}) ${why}; its answer was not graded`;
+      const once = `${vault}|${threadId}|${line}`;
+      if (!refusedBlocks.has(once)) {
+        refusedBlocks.add(once);
+        console.error(`[block-ledger] ${line}`);
+        logGuardrail(vault, line);
+      }
+      continue;
+    }
+    out.push({ ...p, input: structuredClone(staged!.input) });
+  }
+  return out;
+}
+
 /** The evidence kinds that need a GRADE for that page in this turn. `applied-correctly` and
  *  `rubric-passed` are the README's "a model's opinion can never mint the evidence a machine check
  *  earns". `explained-correctly` is here too, with a weaker credit: a model-GRADER's CORRECT
@@ -79,6 +114,11 @@ export function pendingBlockOutputs(messages: UIMessage[]) {
  *  single check. `exposed`, `struggled` and `misconception` are tutor OBSERVATIONS and stay
  *  recordable. */
 const PROVING_KINDS = new Set(['applied-correctly', 'rubric-passed', 'explained-correctly']);
+
+/** How a grade's verdict reads in the note that says it was not recorded. */
+const VERDICT_WORDS: Record<string, string> = {
+  correct: 'correct', partial: 'partly right', incorrect: 'incorrect', reviewed: 'reviewed',
+};
 
 // Tools whose `slug` argument must name a real vault page.
 const SLUG_TOOLS = ['record_evidence', 'read_page', 'find_analogies'];
@@ -176,6 +216,23 @@ export function withRepairedSlug(toolName: string, input: unknown, knownSlugs: s
   return repaired === slug ? input : { ...(input as object), slug: repaired };
 }
 
+/** A block's input with every `pageSlug` repaired the way record_evidence's slug is, so the page
+ *  a block is staged on, the page its grade credits, and the page the guard accepts are one page.
+ *  A quick_check staged on 'arith-basics' for the page 'arith' used to mint a credit under the raw
+ *  slug while the guard looked it up under the repaired one, and the evidence was refused for
+ *  good. Same object back when nothing needed repair. */
+export function withRepairedBlockSlugs(toolName: string, input: unknown, knownSlugs: string[]): unknown {
+  if (!(BLOCK_TOOL_NAMES as readonly string[]).includes(toolName) || !knownSlugs.length) return input;
+  const src = input as { pageSlug?: unknown; items?: unknown } | null;
+  if (src === null || typeof src !== 'object') return input;
+  const fix = (o: any) => (typeof o?.pageSlug === 'string' && repairSlug(o.pageSlug, knownSlugs) !== o.pageSlug
+    ? { ...o, pageSlug: repairSlug(o.pageSlug, knownSlugs) } : o);
+  const top = fix(src);
+  const items = Array.isArray(src.items) ? src.items.map(fix) : undefined;
+  const itemsChanged = items !== undefined && items.some((it, i) => it !== (src.items as unknown[])[i]);
+  return top === src && !itemsChanged ? input : { ...top, ...(itemsChanged ? { items } : {}) };
+}
+
 /** The prompt's slug grounding, capped for scale.
  *
  * Small vaults inline every slug — the original behavior, and the right one: small models invent
@@ -205,7 +262,7 @@ export function guardMcpTools(
   // kinds are refused unless an entry here pays for them; see PROVING_KINDS and `credits` below.
   earned: { slug: string; kind: string }[] = [],
   vault?: string,
-): LoopTool[] {
+): LoopTool[] & { unspentCredits(): { slug: string; kind: string }[] } {
   // CREDITS, not membership. record_evidence is in INVALIDATING_TOOLS so it is never turn-cached,
   // and engram's applyEvidence steps one rung per accepted call — so against a Set one genuine
   // grade recorded three times walked unseen -> mastered, and appliedGradeBypass stayed quiet
@@ -216,10 +273,24 @@ export function guardMcpTools(
     const key = `${e.slug}|${e.kind}`;
     credits.set(key, (credits.get(key) ?? 0) + 1);
   }
+  // The credit a SUCCESSFUL record_evidence on this slug pays for. Proving kinds pay only their
+  // own exact credit. An observation kind (struggled, exposed, misconception) is not gated, so it
+  // pays the exact credit when there is one and otherwise any observation credit on that page:
+  // a tutor that records the confusion as `misconception` where the grade said `struggled` has
+  // still recorded the page's result.
+  const creditFor = (slug: string, kind: string): string | null => {
+    const exact = `${slug}|${kind}`;
+    if ((credits.get(exact) ?? 0) > 0) return exact;
+    if (PROVING_KINDS.has(kind)) return null;
+    for (const [k, n] of credits) {
+      if (n > 0 && k.startsWith(`${slug}|`) && !PROVING_KINDS.has(k.slice(slug.length + 1))) return k;
+    }
+    return null;
+  };
   // One cache per guardMcpTools call, and guardMcpTools is called once per turn — so its lifetime
   // is exactly the turn, with no cross-turn staleness to reason about.
   const readCache = new Map<string, unknown>();
-  return tools.map((t) => ({
+  const wrapped = tools.map((t) => ({
     ...t,
     execute: t.execute
       ? async (args: unknown) => {
@@ -284,6 +355,7 @@ export function guardMcpTools(
             };
           }
           if (PROVING_KINDS.has(kind)) spendKey = key;
+          else spendKey = creditFor(slug, kind);
         }
         const cacheKey = CACHEABLE_TOOLS.has(t.name)
           ? `${t.name}|${JSON.stringify(clean ?? null)}`
@@ -324,7 +396,8 @@ export function guardMcpTools(
 
         // Spent only once the evidence LANDED. Decrementing before the call would have the
         // stub-repair retry above — or any retry the model makes after a write failure — hit a
-        // spent credit, and the learner's earned evidence would be refused out of existence.
+        // spent credit, and the learner's earned evidence would be refused out of existence. What
+        // is left unspent when the run ends is evidence that did NOT land (see unspentCredits).
         if (spendKey && !(result as any)?.isError) {
           credits.set(spendKey, (credits.get(spendKey) ?? 1) - 1);
         }
@@ -382,6 +455,14 @@ export function guardMcpTools(
       }
       : undefined,
   }));
+  // Credits the grade earned and no successful record_evidence has paid for, one entry per unit.
+  // Checked AFTER the run: the model emitting a record_evidence call proves nothing, because a
+  // refused or failed one is a result, not a recording.
+  const unspentCredits = () => [...credits].flatMap(([key, n]) => {
+    const cut = key.lastIndexOf('|');
+    return Array.from({ length: Math.max(0, n) }, () => ({ slug: key.slice(0, cut), kind: key.slice(cut + 1) }));
+  });
+  return Object.assign(wrapped, { unspentCredits });
 }
 
 /**
@@ -1089,7 +1170,13 @@ export function createTutorSession(
     const searchModelId = opts.model || process.env.LW_MOCK_MODEL
       ? undefined : cfg.models?.tutor?.model;
 
-    const pending = pendingBlockOutputs(messages);
+    // Graded from the server's record of each block, never the client's copy of its input.
+    const pending = trustedPendingBlocks(cfg.vault, threadId, pendingBlockOutputs(messages));
+    // Blocks this turn graded, and later the ids among them whose evidence LANDED: only those are
+    // marked graded in the ledger (once the thread saved), so a grade whose evidence was lost
+    // stays gradable and a grade whose evidence landed can never be credited again.
+    const gradedBlocks: { id: string; evidence: { slug: string; kind: string }[] }[] = [];
+    const landedIds: string[] = [];
     // A PURE grading turn is the client's auto-resubmit: the history still ENDS on the answered
     // block, no new words. A stranded block swept from earlier history (its grading continuation
     // was aborted) arrives ALONGSIDE a fresh user message — the stale grade lands, but the new
@@ -1117,6 +1204,7 @@ export function createTutorSession(
       onEnd: ({ messages: finalMessages, responseMessage }) => {
         try {
           saveThread(cfg.vault, threadId, finalMessages as unknown[]);
+          markBlocksGraded(cfg.vault, threadId, landedIds);
         } catch (e) {
           console.error('[server-side thread save]', e);
         }
@@ -1163,6 +1251,9 @@ export function createTutorSession(
         // that text is on their screen. See turnBlockTools — open_source is withheld for the turn.
         const readingSource = isSelectedPassage(lastUserText(messages));
 
+        // Read before grading: a grade's evidence is repaired against the same list the guard
+        // repairs a record_evidence slug against.
+        const slugs = await lw.listSlugs();
         // 1. Grade fresh block outputs BEFORE the model sees them.
         const grades: Awaited<ReturnType<typeof gradeBlockOutput>>[] = [];
         for (const p of pending) {
@@ -1186,11 +1277,15 @@ export function createTutorSession(
               evidence: [],
             };
           }
+          // Credits are keyed by the page the guard will look up: a block staged on 'arith-basics'
+          // credited 'arith-basics' while record_evidence('arith-basics') was repaired to 'arith',
+          // so the only evidence the grade earned was refused for good.
+          grading.evidence = grading.evidence.map((e) => ({ ...e, slug: repairSlug(e.slug, slugs) }));
           p.output.grading = grading; // model sees student work + machine grade together
           grades.push(grading);
+          if (grading.verdict !== 'ungraded') gradedBlocks.push({ id: p.toolCallId, evidence: grading.evidence });
         }
 
-        const slugs = await lw.listSlugs();
         const mcpTools = guardMcpTools(
           await lw.tools(), cfg.student, slugs, grades.flatMap((g) => g.evidence), cfg.vault,
         );
@@ -1560,7 +1655,7 @@ export function createTutorSession(
           staged: pending.map((p) => String(p.input?.pageSlug ?? '')).filter(Boolean),
           written: [] as string[],
         };
-        const run = async (msgs: ChatMessage[]) => {
+        const run = async (msgs: ChatMessage[], runTools: LoopTool[] = tools) => {
           // Usage tracks the loop's own running total (loop.ts's onUsage), not just runLoop's
           // return value: a model call can reject or be aborted AFTER real spend already landed
           // (the provider billed a prior step before the one that failed), and the finally below
@@ -1568,15 +1663,22 @@ export function createTutorSession(
           let usage: Usage = zeroUsage();
           try {
             const result = await runLoop({
-              model, system, messages: msgs, tools, serverTools,
+              model, system, messages: msgs, tools: runTools, serverTools,
               maxSteps: 24, cache: true, cacheTtl: cfg.cacheTtl, signal: runSignal,
               onEvent: (e) => {
                 // The question goes to the grader the moment it is staged: it decides the answer
                 // while the learner is thinking, and the reply is compared with it (answerKey.ts).
                 if (e.type === 'tool-call') {
                   prepareKeysForBlock(e.toolName, e.toolCallId, e.input, cfg);
-                  const input = withRepairedSlug(e.toolName, e.input, slugs);
+                  const input = withRepairedBlockSlugs(e.toolName, withRepairedSlug(e.toolName, e.input, slugs), slugs);
                   if (input !== e.input) e = { ...e, input };
+                  // Before the chunk reaches the learner, so no answer can arrive for a block
+                  // the ledger has not seen. A write that fails ends the turn with the error
+                  // shown: a card that could never be graded is worse than no card.
+                  if ((BLOCK_TOOL_NAMES as readonly string[]).includes(e.toolName) && e.inputError === undefined) {
+                    recordStagedBlock(cfg.vault, threadId, e.toolCallId, e.toolName as BlockToolName, e.input,
+                      opts.now?.() ?? new Date());
+                  }
                 }
                 writer.forward(e);
               },
@@ -1587,8 +1689,10 @@ export function createTutorSession(
             loopText += result.steps.map((s) => s.text).join('\n');
             for (const tc of result.steps.flatMap((s) => s.toolCalls)) {
               const a = (tc.input ?? {}) as { slug?: unknown; pageSlug?: unknown };
-              const slug = typeof a.slug === 'string' ? a.slug : undefined;
-              const pageSlug = typeof a.pageSlug === 'string' ? a.pageSlug : undefined;
+              // Repaired like the guard repairs them: the page actually read or written is the
+              // repaired one, and `touched` is compared with repaired slugs below.
+              const slug = typeof a.slug === 'string' ? repairSlug(a.slug, slugs) : undefined;
+              const pageSlug = typeof a.pageSlug === 'string' ? repairSlug(a.pageSlug, slugs) : undefined;
               if (tc.toolName === 'read_page' && slug) touched.read.push(slug);
               else if (tc.toolName === 'write_page' && slug) touched.written.push(slug);
               else if (pageSlug) touched.staged.push(pageSlug);
@@ -1608,53 +1712,69 @@ export function createTutorSession(
             });
           }
         };
-        // Gate on evidence, not on grade COUNT: a grade can legitimately carry none (an unavailable
+        // Verified by RESULT. This used to gate on the record_evidence calls the model EMITTED, so a
+        // tutor that recorded a refused kind and closed with prose counted as having recorded:
+        // no nudge, no log line, no word to the learner, and the graded card sat in the thread
+        // beside an empty student file. guardMcpTools spends a credit only when Engram accepted
+        // the record, so whatever is still unspent here is evidence that did not land. Gated on
+        // credits, not on grade count: a grade can legitimately carry no evidence (an unavailable
         // code_exercise — see grading.ts), and nagging the tutor to record evidence that does not
         // exist would train it to invent some.
         let recordedCalls: any[] = [];
-        let guardrailLogged = false;
+        const describeCredits = (left: { slug: string; kind: string }[]) =>
+          left.map((e) => `slug "${e.slug}" kind "${e.kind}"`).join('; ');
         // The learner has to SEE that graded work went unrecorded: the data-guardrail chunk is
         // telemetry the client never renders (same reason the pseudo-block note below speaks in
         // text), so on its own this degraded silently — their page just quietly did not move.
-        const warnUnrecorded = () => {
+        const warnUnrecorded = (left: { slug: string; kind: string }[]) => {
           // No wire chunk when the client is already gone — same rule wire.ts uses for the error
           // chunk itself: nothing is left to show it to.
           if (runSignal.aborted) return;
           writer.write({ type: 'data-guardrail', data: { warning: 'evidence not recorded' }, transient: true });
+          const pages = [...new Set(left.map((e) => e.slug))];
+          const how = [...new Set(grades.filter((g) => g.evidence.some((e) => pages.includes(e.slug)))
+            .map((g) => VERDICT_WORDS[g.verdict] ?? g.verdict))];
           const noteId = generateMessageId();
           writer.write({ type: 'text-start', id: noteId });
           writer.write({
             type: 'text-delta', id: noteId,
-            delta: '\n\n— Myelin: your answer was graded, but the tutor did not record the result, '
-              + 'so this work has not moved your standing on the page. The graded card stays in '
-              + 'this thread; ask the tutor to record it, or answer another block on the page.',
+            delta: `\n\n— Myelin: your answer was graded${how.length ? ` ${how.join(' and ')}` : ''}, but it wasn't `
+              + `recorded on ${pages.join(', ')}, so this work has not moved your standing there. The graded `
+              + 'card stays in this thread; ask the tutor to record it, or answer another block on the page.',
           });
           writer.write({ type: 'text-end', id: noteId });
         };
         try {
           recordedCalls = await run(model_messages);
-          if (grades.some((g) => g.evidence.length > 0) && recordedCalls.length === 0) {
+          const left = mcpTools.unspentCredits();
+          if (left.length > 0) {
             // Guardrail: one nudged retry, forwarded into the SAME stream (one start/finish pair).
+            // It names the exact slug and kind, because the usual cause is a kind the grade did not
+            // earn or a slug it did not match, and "record it" alone repeats the mistake. Block
+            // tools are withheld: this run replays the transcript without the first run's output,
+            // so a block that run staged is invisible to it, and it could only stage a second one.
             const nudged = await run([...model_messages, userTurn(
-              'HARNESS GUARDRAIL: you did not call record_evidence for the graded block result. Do it now, then continue.',
-            )]);
+              'HARNESS GUARDRAIL: graded evidence is still unrecorded — a call that was refused or '
+              + `failed does not count. Call record_evidence now for: ${describeCredits(left)}. `
+              + 'Use exactly these values, then continue.',
+            )], tools.filter((t) => t.execute !== undefined));
             recordedCalls.push(...nudged);
-            if (nudged.length === 0) {
-              logGuardrail(cfg.vault, `unrecorded evidence for ${pending.map((p) => p.tool).join(',')}`);
-              warnUnrecorded();
-              guardrailLogged = true;
-            }
           }
         } finally {
-          // The graded output is already persisted with output.grading set (p.output mutated
-          // above) the moment grading finished, BEFORE either run() call — so a model call that
-          // throws or aborts here (a provider error, a client disconnect) still leaves a graded
-          // card with no evidence, no ledger row, and no guardrail line unless this runs. Same
-          // gate as the try block, so a turn that recorded everything before throwing (a late
-          // abort after the real work landed) is not double-logged.
-          if (!guardrailLogged && grades.some((g) => g.evidence.length > 0) && recordedCalls.length === 0) {
-            logGuardrail(cfg.vault, `unrecorded evidence for ${pending.map((p) => p.tool).join(',')}`);
-            warnUnrecorded();
+          // Also reached when a model call throws or aborts (a provider error, a client
+          // disconnect): the graded output is already persisted with output.grading set (p.output
+          // mutated above) the moment grading finished, BEFORE either run() call, so that turn
+          // leaves a graded card with nothing recorded unless this runs.
+          const left = mcpTools.unspentCredits();
+          // A block is done once none of its evidence is still owed. Coarse on purpose: two
+          // blocks on one page and kind share a credit key, so an unspent one holds both back.
+          const owed = new Set(left.map((e) => `${e.slug}|${e.kind}`));
+          landedIds.push(...gradedBlocks
+            .filter((b) => !b.evidence.some((e) => owed.has(`${e.slug}|${e.kind}`))).map((b) => b.id));
+          if (left.length > 0) {
+            logGuardrail(cfg.vault, `unrecorded evidence for ${pending.map((p) => p.tool).join(',')}: `
+              + left.map((e) => `${e.slug}|${e.kind}`).join(', '));
+            warnUnrecorded(left);
           }
         }
         // Recording-integrity detection (DETECTION ONLY): capApplied guarantees the machine grade,
@@ -1676,14 +1796,14 @@ export function createTutorSession(
           // live: an FSDP2 question on a vault with no FSDP page recorded 'exposed' against
           // pytorch-build-command. Detection only — the turn still stands.
           const stray = untouchedSlugEvidence(
-            recordedCalls.map((c) => ({ slug: String(c?.slug ?? ''), kind: c?.kind })), touched,
+            recordedCalls.map((c) => ({ slug: repairSlug(String(c?.slug ?? ''), slugs), kind: c?.kind })), touched,
           );
           if (stray.length) {
             logGuardrail(cfg.vault, `record_evidence named pages this turn never read, staged or wrote: ${stray.join(', ')}`);
           }
           const laundered = appliedGradeBypass(
             grades.flatMap((g) => g.evidence),
-            recordedCalls.map((c) => ({ slug: String(c?.slug ?? ''), kind: c?.kind })),
+            recordedCalls.map((c) => ({ slug: repairSlug(String(c?.slug ?? ''), slugs), kind: c?.kind })),
           );
           if (laundered.length) {
             // "attempted": the evidence guard refuses an unearned proving kind before it lands, so

@@ -80,6 +80,22 @@ function readTitle(result: any): unknown {
   }
 }
 
+/** Engram's record_evidence result says `promotionDeferred` when the evidence was recorded but the
+ *  page's level did not move (one rung per page per day). Read from the parsed result or the MCP
+ *  envelope around it. Without this the chip said "evidence recorded" for a third check of the day
+ *  and the learner had no sign their standing stayed put. */
+function promotionDeferred(result: any): boolean {
+  if (result?.promotionDeferred === true) return true;
+  const text = result?.content?.[0]?.text;
+  if (typeof text !== 'string') return false;
+  try {
+    return JSON.parse(text)?.promotionDeferred === true;
+  } catch {
+    return false; // not JSON (an engram error string): nothing was deferred
+  }
+}
+const DEFERRED_NOTE = ' — standing moves tomorrow';
+
 /** The title the call itself carries: read_page's result, or write_page's input. */
 function carriedTitle(args: any, result: any): string | undefined {
   const title = readTitle(result) ?? args?.title;
@@ -110,6 +126,7 @@ export function ToolStatusChip({ toolName, args, result, isError, plain }: any) 
   if (result === undefined && !failed) {
     return <span className="tool-note" title={toolName}>{toolLabel(toolName, 'pending')}</span>;
   }
+  const deferred = !failed && toolName === 'record_evidence' && promotionDeferred(result);
   if (!failed && verb && slug) {
     return (
       <span className="tool-note" title={toolName}>
@@ -117,13 +134,14 @@ export function ToolStatusChip({ toolName, args, result, isError, plain }: any) 
         <button type="button" className="tool-note-page" onClick={() => panelBus.openPage(slug)}>
           {pageLabel(carried ?? graphTitle, slug)}
         </button>
+        {deferred && DEFERRED_NOTE}
       </span>
     );
   }
   // Deliberately typographic, not a pill — reads as quiet marginalia, not UI chrome.
   return (
     <span className={`tool-note${failed ? ' failed' : ''}`} title={toolName}>
-      {failed ? `${plain ? '' : '✗ '}${toolLabel(toolName, 'failed')}` : toolLabel(toolName, 'done')}
+      {failed ? `${plain ? '' : '✗ '}${toolLabel(toolName, 'failed')}` : `${toolLabel(toolName, 'done')}${deferred ? DEFERRED_NOTE : ''}`}
     </span>
   );
 }

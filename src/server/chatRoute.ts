@@ -11,6 +11,7 @@ import { CHAT_THREAD_ID } from '../shared/thread.js';
 import { MODES, type Mode } from './prompt.js';
 import { detachedResponse } from './detachedResponse.js';
 import { TurnStalled } from './turnError.js';
+import { migrateStagedBlocks } from './blockLedger.js';
 import { resetThread } from './archive.js';
 import { settleLessonNotes } from './lessonNotes.js';
 import { compactionDeps } from './historyCompactionSeam.js';
@@ -22,6 +23,15 @@ export function buildChatRoute(
   seams: { summarizer?: CompactionDeps; now?: () => Date } = {},
 ) {
   const app = new Hono();
+  // Threads saved before the staged-block ledger existed hold blocks the server staged but never
+  // recorded; without this their unanswered blocks could never be graded. Once per vault (see
+  // migrateStagedBlocks). A failure leaves those old blocks ungradable and says so, but must not
+  // keep the app from booting.
+  try {
+    migrateStagedBlocks(cfg.vault);
+  } catch (e) {
+    console.error('[block-ledger] could not seed the staged-block ledger from saved threads:', e);
+  }
   const { respond } = createTutorSession(lw, cfg);
   // `done` settles when the turn has fully ended (its thread saved, its entry removed), so a
   // superseding send can wait for that rather than race the old turn's final save.
