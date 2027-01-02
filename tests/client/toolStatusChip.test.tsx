@@ -43,6 +43,25 @@ describe('ToolStatusChip', () => {
     expect(container.textContent).toBe('evidence recorded');
   });
 
+  it('says the standing did not move when Engram deferred the promotion', () => {
+    const deferred = { slug: 'arith', level: 'practicing', promotionDeferred: true, note: 'recorded; level unchanged, already promoted today' };
+    const envelope = { content: [{ type: 'text', text: JSON.stringify(deferred) }] };
+    const a = render(<ToolStatusChip toolName="record_evidence" result={deferred} />);
+    expect(a.container.textContent).toBe('evidence recorded — standing moves tomorrow');
+    cleanup();
+    const b = render(<ToolStatusChip toolName="record_evidence" args={{ slug: 'arith' }} result={envelope} />);
+    expect(b.container.textContent).toBe('evidence recorded on arith — standing moves tomorrow');
+  });
+
+  it('does not add the deferral note to an ordinary recording or to another tool', () => {
+    const plain = { content: [{ type: 'text', text: JSON.stringify({ slug: 'arith', level: 'exposed' }) }] };
+    const a = render(<ToolStatusChip toolName="record_evidence" args={{ slug: 'arith' }} result={plain} />);
+    expect(a.container.textContent).toBe('evidence recorded on arith');
+    cleanup();
+    const b = render(<ToolStatusChip toolName="read_page" args={{ slug: 'arith' }} result={{ promotionDeferred: true }} />);
+    expect(b.container.textContent).toBe('read arith');
+  });
+
   it('reports failure as NOT done — never success copy under an ✗', () => {
     const { container } = render(
       <ToolStatusChip toolName="record_evidence" result={{ isError: true, content: [] }} />,
