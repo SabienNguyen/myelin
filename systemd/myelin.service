@@ -8,6 +8,8 @@ WorkingDirectory=%h/Dev/personal/myelin
 ExecStart=/usr/bin/npx tsx src/server/index.ts
 Environment=HARNESS_CONFIG=%h/Dev/personal/myelin/harness.config.json
 Restart=on-failure
+# 75: another Myelin holds the vault. Restarting cannot fix that and would retry every 5s forever.
+RestartPreventExitStatus=75
 RestartSec=5
 
 [Install]

@@ -164,6 +164,15 @@ Anything you do want to change goes in `harness.config.json` — copy
 and untouched fields keep their defaults. The boot log names every path it resolved, so a wrong
 path shows up immediately rather than as a broken feature later.
 
+**One Myelin per vault.** A vault is held by one [Engram](https://github.com/SabienNguyen/engram)
+process (`<vault>/.index/engram.lock`), because two of them silently overwrite each other's student
+evidence. If you start a second Myelin on the same vault — a second desktop window, the desktop app
+beside `npm run dev`, a service — it does not come up: the desktop app shows "Myelin could not
+start" with the vault path and the pid holding it, and a plain server prints the same and exits with
+status 75 (which the bundled systemd unit will not restart). Launching the desktop app a second time
+just brings the first window forward. Engram's exit status 75 is the contract
+(`ENGRAM_VAULT_LOCKED_EXIT` in `src/server/mcp.ts`); the message wording is not.
+
 <details>
 <summary><b>Where the API key lives (and why not in the vault)</b></summary>
 
@@ -398,7 +407,12 @@ The renderer is a plain web client — no preload, no node integration, `sandbox
 talks to the local server over HTTP like any browser would.
 
 <details>
-<summary><b>Three packaging decisions that were each a bug before they were a comment</b></summary>
+<summary><b>Packaging decisions that were each a bug before they were a comment</b></summary>
+
+- **One app instance** (`electron/singleInstance.mjs`): `app.requestSingleInstanceLock()`, and the
+  second launch quits before it starts a server. Its only visible effect is the first window
+  coming forward. Without it the second copy booted its own server and its own Engram against the
+  same vault.
 
 - **`ELECTRON_RUN_AS_NODE=1` on the Engram child** (`src/server/mcp.ts`): inside the packaged
   app, `process.execPath` is the Electron binary — spawning it plainly opens a second app window.

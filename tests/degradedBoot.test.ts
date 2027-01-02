@@ -36,7 +36,9 @@ vi.mock('../src/server/setupRoutes.js', async () => {
   return { buildSetupRoutes: vi.fn(() => app), needsApiKey: vi.fn(() => []) };
 });
 vi.mock('../src/server/staticRoutes.js', () => ({ buildStaticRoutes: vi.fn(() => ({ found: false })) }));
-vi.mock('../src/server/mcp.js', () => ({
+vi.mock('../src/server/mcp.js', async (importOriginal) => ({
+  // Real exports kept: index.ts checks `instanceof EngramVaultLockedError` before degrading.
+  ...await importOriginal<typeof import('../src/server/mcp.js')>(),
   Engram: { connect: vi.fn(async () => { throw new Error(CONNECT_FAILURE); }) },
 }));
 vi.mock('../src/server/restRoutes.js', async () => {

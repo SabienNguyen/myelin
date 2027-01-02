@@ -15,11 +15,14 @@ import { createServer } from 'node:net';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { claimSingleInstance } from './singleInstance.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** A port the OS just told us is free. Beats defaulting to 4820 and dying on EADDRINUSE when the
- *  user already has the dev server running, or a second copy of the app open. */
+ *  user already has the dev server running. (A second copy of the APP no longer gets this far:
+ *  claimSingleInstance below sends it to the first copy's window — two copies on one vault would
+ *  each run an Engram and overwrite each other's evidence.) */
 function freePort() {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -96,6 +99,14 @@ function createWindow(url) {
   return win;
 }
 
+// A vault held by another Myelin is an ordinary thing to run into, not a crash, so it gets its
+// sentence rather than a stack trace. Matched on `code`: the error class lives in the server bundle,
+// which this shell loads dynamically and cannot import.
+function bootFailureText(e) {
+  if (e?.code === 'ENGRAM_VAULT_LOCKED') return e.message;
+  return e?.stack ?? e?.message ?? e;
+}
+
 function showBootFailure(message) {
   const win = new BrowserWindow({ width: 720, height: 420, title: 'Myelin', backgroundColor: windowBackground() });
   const body = `<h1>Myelin could not start</h1><pre>${
@@ -110,7 +121,9 @@ function showBootFailure(message) {
   )}`);
 }
 
-app.whenReady().then(async () => {
+// Everything below runs only in the first instance. requestSingleInstanceLock() is not a gate on
+// its own: the second process keeps executing this module until app.quit() lands.
+if (claimSingleInstance(app, () => BrowserWindow.getAllWindows())) app.whenReady().then(async () => {
   try {
     const port = await freePort();
     process.env.HARNESS_PORT = String(port);
@@ -140,7 +153,7 @@ app.whenReady().then(async () => {
     });
   } catch (e) {
     console.error(e);
-    showBootFailure(e?.stack ?? e?.message ?? e);
+    showBootFailure(bootFailureText(e));
   }
 });
 
